@@ -24,7 +24,9 @@ export const AUDIT_EVENTS = [
 	'admin.user_deleted',
 	'admin.mfa_reset',
 	'admin.plex_mapping_changed',
-	'admin.plex_linked'
+	'admin.plex_linked',
+	'admin.iptv_categories_changed',
+	'admin.tmdb_key_changed'
 ] as const;
 
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];

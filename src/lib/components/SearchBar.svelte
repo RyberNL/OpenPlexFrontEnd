@@ -48,7 +48,7 @@
 		type="search"
 		enterkeyhint="search"
 		class="input pl-10"
-		placeholder="Search movies, shows, people…"
+		placeholder="Search movies, shows, people, TV…"
 		autocomplete="off"
 		bind:value={query}
 		oninput={open}

@@ -1,6 +1,9 @@
 import { json } from '@sveltejs/kit';
 import { parseQueue, queueOrder, queuePosition } from '#lib/queue.js';
 import { collectionItems, episodeAfter, itemDetails, playlistItems } from '#lib/server/plex/api.js';
+import { db } from '#lib/server/db/index.js';
+import { isIptvId } from '#lib/server/iptv/catalog.js';
+import { iptvNextEpisode } from '#lib/server/iptv/details.js';
 import { plexForPlayback, requirePlayback } from '#lib/server/playback/relay.js';
 import type { RequestHandler } from './$types';
 
@@ -11,6 +14,9 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = async (event) => {
 	const playback = requirePlayback(event);
+	if (isIptvId(playback.ratingKey)) {
+		return json({ next: await iptvNextEpisode(db(), playback.ratingKey), pos: null });
+	}
 	const plex = plexForPlayback(event);
 	const params = event.url.searchParams;
 

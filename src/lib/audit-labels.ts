@@ -21,5 +21,7 @@ export const AUDIT_LABELS: Record<string, string> = {
 	'admin.user_deleted': 'User deleted',
 	'admin.mfa_reset': 'Two-factor reset',
 	'admin.plex_mapping_changed': 'Plex user mapping changed',
-	'admin.plex_linked': 'Plex server linked'
+	'admin.plex_linked': 'Plex server linked',
+	'admin.iptv_categories_changed': 'IPTV categories changed',
+	'admin.tmdb_key_changed': 'TMDB key changed'
 };

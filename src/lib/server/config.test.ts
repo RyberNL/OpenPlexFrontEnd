@@ -23,6 +23,11 @@ describe('parseConfig', () => {
 		expect(config.encryptionKey.length).toBe(32);
 		expect(config.plexUrl).toBe('http://127.0.0.1:32400');
 		expect(config.dataDir).toBe(path.resolve('./data'));
+		expect(config.threadfinDir).toBeNull();
+	});
+
+	it('turns catch-up on with a Threadfin directory', () => {
+		expect(parseConfig({ ...valid, THREADFIN_DIR: '/threadfin' }).threadfinDir).toBe('/threadfin');
 	});
 
 	it('normalizes a trailing slash on PUBLIC_ORIGIN and PLEX_URL', () => {

@@ -16,7 +16,7 @@ declare -A CHUNKS=(
 	[browse]="details shows collections-playlists-people search"
 	[playback]="stream-relay player progress transcode-stop queue"
 	[playback2]="playback-errors quality audio-tracks subtitles markers chapters file-info"
-	[live]="live-tv live-guide live-watch"
+	[live]="live-tv live-guide live-watch catchup iptv imdb"
 )
 ORDER=(auth admin ui browse playback playback2 live)
 SELECTED=(${ONLY:-${ORDER[*]}})

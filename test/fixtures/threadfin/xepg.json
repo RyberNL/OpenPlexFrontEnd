@@ -1,0 +1,30 @@
+{
+	"x-ID.0": {
+		"x-active": true,
+		"x-channelID": "1000",
+		"x-name": "US ▎GOLF CHANNEL HD",
+		"tvg-id": "",
+		"url": "http://127.0.0.1:32499/live/e2e-user/e2e-pass/9003.ts"
+	},
+	"x-ID.1": {
+		"x-active": true,
+		"x-channelID": "1032",
+		"x-name": "NL ▎NPO 1 HD 8ᴋ ◉ rec",
+		"tvg-id": "",
+		"url": "http://127.0.0.1:32499/live/e2e-user/e2e-pass/9001.ts"
+	},
+	"x-ID.2": {
+		"x-active": true,
+		"x-channelID": "1033",
+		"x-name": "NL ▎NPO 2 HD 8ᴋ ◉ rec",
+		"tvg-id": "",
+		"url": "http://127.0.0.1:32499/live/e2e-user/e2e-pass/9002.ts"
+	},
+	"x-ID.3": {
+		"x-active": false,
+		"x-channelID": "1034",
+		"x-name": "NL ▎NPO 3 HD 8ᴋ ◉ rec",
+		"tvg-id": "",
+		"url": "http://127.0.0.1:32499/live/e2e-user/e2e-pass/9004.ts"
+	}
+}

@@ -205,6 +205,7 @@ export function toMediaItem(raw: RawMetadata): MediaItem {
 			type: r.type,
 			value: r.value
 		})),
+		imdbId: raw.Guid?.map((g) => /^imdb:\/\/(tt\d+)$/.exec(g.id)?.[1]).find(Boolean),
 		studio: raw.studio,
 		addedAt: raw.addedAt,
 		releaseDate: raw.originallyAvailableAt,

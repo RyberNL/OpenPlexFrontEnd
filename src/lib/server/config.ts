@@ -37,7 +37,12 @@ const schema = z.object({
 		.string()
 		.min(1)
 		.default('./data')
+		.transform((value) => path.resolve(value)),
+	THREADFIN_DIR: z
+		.string()
+		.min(1)
 		.transform((value) => path.resolve(value))
+		.optional()
 });
 
 export type Config = {
@@ -53,6 +58,11 @@ export type Config = {
 	plexTvUrl: string;
 	/** Directory holding the SQLite database. */
 	dataDir: string;
+	/**
+	 * Threadfin's configuration directory (read-only), for IPTV catch-up: which provider stream each
+	 * Live TV channel is, and the provider account. Null turns catch-up off.
+	 */
+	threadfinDir: string | null;
 };
 
 export class ConfigError extends Error {
@@ -69,7 +79,8 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
 		APP_ENCRYPTION_KEY: env.APP_ENCRYPTION_KEY || undefined,
 		PLEX_URL: env.PLEX_URL || undefined,
 		PLEX_TV_URL: env.PLEX_TV_URL || undefined,
-		DATA_DIR: env.DATA_DIR || undefined
+		DATA_DIR: env.DATA_DIR || undefined,
+		THREADFIN_DIR: env.THREADFIN_DIR || undefined
 	});
 	if (!result.success) {
 		throw new ConfigError(
@@ -90,7 +101,8 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
 		encryptionKey: data.APP_ENCRYPTION_KEY,
 		plexUrl: data.PLEX_URL,
 		plexTvUrl: data.PLEX_TV_URL,
-		dataDir: data.DATA_DIR
+		dataDir: data.DATA_DIR,
+		threadfinDir: data.THREADFIN_DIR ?? null
 	};
 }
 

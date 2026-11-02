@@ -93,6 +93,8 @@ export type MediaItem = {
 	grandparentTitle?: string;
 	contentRating?: string;
 	ratings: Rating[];
+	/** The IMDb title ("tt0111161"), when known: for its IMDb rating. */
+	imdbId?: string;
 	studio?: string;
 	addedAt?: number;
 	releaseDate?: string;
@@ -160,6 +162,19 @@ export type Program = {
 	thumb?: string;
 };
 
+/** A programme from the IPTV provider's archive (catch-up), playable on demand. */
+export type Recording = {
+	/** `<channel id>-<start in seconds>`. */
+	id: string;
+	channelId: string;
+	title: string;
+	summary?: string;
+	beginsAt: number;
+	endsAt: number;
+	/** The channel, where recordings of several channels are listed together (search). */
+	channel?: LiveChannel;
+};
+
 export type SearchResults = {
 	movies: MediaItem[];
 	shows: MediaItem[];
@@ -167,4 +182,6 @@ export type SearchResults = {
 	people: Person[];
 	collections: MediaItem[];
 	programs: Program[];
+	/** Recorded programmes to watch again (IPTV catch-up), newest first. */
+	recordings: Recording[];
 };

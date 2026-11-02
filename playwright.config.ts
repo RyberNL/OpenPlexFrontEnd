@@ -60,6 +60,12 @@ export default defineConfig({
 				DATA_DIR: E2E_DATA_DIR,
 				SETUP_TOKEN: E2E_SETUP_TOKEN,
 				AUTH_RATE_LIMIT: '100000',
+				// IPTV catch-up: Threadfin's channel mapping, pointing at the fake provider.
+				THREADFIN_DIR: 'test/fixtures/threadfin',
+				// IMDb's ratings file and TMDB, from the fake server.
+				IMDB_RATINGS_URL: `${FAKE_PMS_URL}/imdb/title.ratings.tsv.gz`,
+				TMDB_API_URL: `${FAKE_PMS_URL}/tmdb/3`,
+				IMDB_JOBS_DELAY_MS: '1000',
 				PROTOCOL_HEADER: 'x-forwarded-proto'
 			}
 		}

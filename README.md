@@ -60,6 +60,8 @@ Browse, play and watch Live TV in any modern browser, behind your own sign-in wi
 - A scrollable **program guide** and a **What's On** overview
 - Watch with pause, a "behind live" indicator, **Go live** and channel up/down, or cast a channel to the TV
 - Tuners are released as soon as you stop watching
+- **Watch again**: with an IPTV provider's catch-up (Xtream Codes, through Threadfin), recorded programmes are searchable and playable, with seeking ([setup](docs/operations.md#watch-again-iptv-catch-up))
+- **IPTV movies and series**: the provider's on-demand catalogue, in the categories an admin picks, as libraries of their own ([setup](docs/operations.md#iptv-movies-and-series))
 
 </td>
 <td width="50%" valign="top">

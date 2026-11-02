@@ -1,0 +1,14 @@
+# Optional: lets the app convert IPTV movies and series on an Intel GPU (VA-API), for videos that
+# browsers can't play as they are (older formats such as Xvid, or HEVC). Without it, the app
+# converts them on the CPU, at no more than 720p.
+#
+# Use it by adding it to COMPOSE_FILE in .env, with the host's "render" group id
+# (getent group render | cut -d: -f3):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.threadfin.yml:docker-compose.vaapi.yml
+#   RENDER_GID=109
+services:
+  app:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - '${RENDER_GID:?Set RENDER_GID in .env (getent group render | cut -d: -f3)}'

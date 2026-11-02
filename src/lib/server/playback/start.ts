@@ -14,7 +14,8 @@ import { createPlayback, newPlexSessionId, type PlaybackSession } from './sessio
 import { watchedThreshold } from './timeline';
 
 export const startRequestSchema = z.object({
-	ratingKey: z.string().regex(/^\d{1,12}$/),
+	/** A Plex item, or a movie or episode of the IPTV provider (`iptv-m…`, `iptv-e…`). */
+	ratingKey: z.string().regex(/^(\d{1,12}|iptv-m\d{1,12}|iptv-e\d{1,12}-\d{1,12})$/),
 	from: z.enum(['resume', 'start']).default('start'),
 	/** Explicit position (ms), e.g. when switching quality mid-stream. */
 	offset: z.number().int().min(0).optional(),

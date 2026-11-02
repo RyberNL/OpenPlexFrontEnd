@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { z } from 'zod';
+import { chooseIptvStreams } from '#lib/server/iptv/play.js';
 import { setStreams } from '#lib/server/plex/api.js';
 import { plexForPlayback, requirePlayback } from '#lib/server/playback/relay.js';
 import type { RequestHandler } from './$types';
@@ -16,6 +17,7 @@ export const POST: RequestHandler = async (event) => {
 	const playback = requirePlayback(event);
 	const parsed = body.safeParse(await event.request.json().catch(() => null));
 	if (!parsed.success) error(400, 'Invalid stream selection');
-	await setStreams(plexForPlayback(event), playback.partId, parsed.data);
+	if (playback.iptv) chooseIptvStreams(playback.userId, playback.iptv.itemId, parsed.data);
+	else await setStreams(plexForPlayback(event), playback.partId, parsed.data);
 	return new Response(null, { status: 204 });
 };

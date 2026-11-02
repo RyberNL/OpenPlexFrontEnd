@@ -9,5 +9,7 @@ export const contexts = {
 	plexOwnerToken: () => 'plex:owner',
 	plexOwnerServerToken: () => 'plex:owner-server',
 	plexHomeToken: (homeUserUuid: string) => `plex:home:${homeUserUuid}`,
-	plexHomePin: (homeUserUuid: string) => `plex:home-pin:${homeUserUuid}`
+	plexHomePin: (homeUserUuid: string) => `plex:home-pin:${homeUserUuid}`,
+	/** The TMDB API key (app setting `tmdb.keyEnc`), for IMDb ratings of IPTV titles. */
+	tmdbKey: () => 'tmdb:key'
 };

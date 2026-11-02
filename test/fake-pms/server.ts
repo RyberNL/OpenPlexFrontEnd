@@ -10,7 +10,9 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 type ManifestEntry = { method: string; path: string; query: Record<string, string>; file: string };
 
@@ -68,7 +70,13 @@ function initialState() {
 		offsets: new Map<string, number>(),
 		/** Switch count per Home user; each switch issues a new server token generation. */
 		tokenGenerations: new Map<string, number>(),
-		nextPinId: 1000
+		nextPinId: 1000,
+		/** The fake IPTV provider's single connection is in use (e.g. by Live TV elsewhere). */
+		providerBusy: false,
+		/** Catch-up recordings requested from the fake IPTV provider. */
+		timeshifts: [] as { stream: string; start: string; minutes: number }[],
+		/** Movie and episode files requested from the fake IPTV provider (by id). */
+		vodFiles: [] as string[]
 	};
 }
 
@@ -566,6 +574,288 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 		fs.createReadStream(file).pipe(res);
 	}
 
+	/**
+	 * A fake Xtream Codes IPTV provider, as Threadfin's mapping (test/fixtures/threadfin) points to
+	 * it: streams 9001 (NPO 1, channel 1032) and 9002 (NPO 2, 1033) keep two days of recordings,
+	 * 9003 (Golf Channel, 1000) none. Every recording is the 30 s test clip.
+	 */
+	const PROVIDER = { username: 'e2e-user', password: 'e2e-pass' };
+	const PROVIDER_TITLES: Record<string, string[]> = {
+		'9001': ['NOS Journaal', 'Één tegen 100', 'Studio Sport', 'Brandpunt'],
+		'9002': ['Zembla', 'Andere Tijden'],
+		'9003': ['PGA Tour']
+	};
+	const RECORDING = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fake-iptv-')), 'rec.ts');
+	fs.writeFileSync(
+		RECORDING,
+		Buffer.concat(
+			[0, 1, 2, 3, 4].map((i) => fs.readFileSync(path.join(MEDIA_DIR, 'hls', `0000${i}.ts`)))
+		)
+	);
+	const amsterdam = new Intl.DateTimeFormat('sv-SE', {
+		timeZone: 'Europe/Amsterdam',
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+		hourCycle: 'h23'
+	});
+
+	/** Half-hour programmes from two days ago until three hours ahead; the ended ones recorded. */
+	function providerListings(stream: string) {
+		const titles = PROVIDER_TITLES[stream] ?? [];
+		const now = Date.now();
+		const slot = 1800;
+		const first = Math.floor((now / 1000 - 2 * 86_400) / slot) * slot;
+		const listings = [];
+		for (let start = first, i = 0; start < now / 1000 + 3 * 3600; start += slot, i++) {
+			const ended = start + slot <= now / 1000;
+			listings.push({
+				id: String(start),
+				title: Buffer.from(titles[i % titles.length] ?? '').toString('base64'),
+				// Één tegen 100 has a very long description (lists must cut it short).
+				description: Buffer.from(
+					titles[i % titles.length] === 'Één tegen 100'
+						? `Aflevering ${i}. ${'Honderd kandidaten spelen tegen één speler om een flink geldbedrag. '.repeat(12)}`
+						: `Aflevering ${i}.`
+				).toString('base64'),
+				start: amsterdam.format(new Date(start * 1000)),
+				end: amsterdam.format(new Date((start + slot) * 1000)),
+				start_timestamp: String(start),
+				stop_timestamp: String(start + slot),
+				now_playing: !ended && start <= now / 1000 ? 1 : 0,
+				has_archive: ended && stream !== '9003' ? 1 : 0
+			});
+		}
+		return { epg_listings: listings };
+	}
+
+	/** A fake IMDb id for every Plex item: tt9 + its rating key (see IMDB_RATINGS). */
+	const imdbIdOf = (ratingKey: string) => `tt9${ratingKey.padStart(6, '0')}`;
+
+	/** Plex lists items' external ids (Guid) with includeGuids=1; the fake always does. */
+	function addGuids(body: unknown) {
+		const container = (body as { MediaContainer?: Record<string, unknown> } | undefined)
+			?.MediaContainer;
+		if (!container) return;
+		const lists = [
+			container.Metadata,
+			...((container.Hub as { Metadata?: unknown }[] | undefined) ?? []).map((h) => h.Metadata)
+		];
+		for (const list of lists) {
+			if (!Array.isArray(list)) continue;
+			for (const m of list as { ratingKey?: string; type?: string; Guid?: unknown }[]) {
+				if (m.ratingKey && !m.Guid && ['movie', 'show', 'episode'].includes(m.type ?? '')) {
+					m.Guid = [{ id: `imdb://${imdbIdOf(String(m.ratingKey))}` }];
+				}
+			}
+		}
+	}
+
+	/**
+	 * IMDb's ratings file: every fixture item rated 5.0–9.4 by its rating key, and the IMDb titles
+	 * the fake TMDB knows for IPTV titles.
+	 */
+	const IMDB_RATINGS = (() => {
+		const keys = new Set<string>();
+		for (const file of fs.readdirSync(FIXTURES)) {
+			for (const m of fs
+				.readFileSync(path.join(FIXTURES, file), 'utf8')
+				.matchAll(/"ratingKey":\s*"?(\d+)/g)) {
+				keys.add(m[1]);
+			}
+		}
+		const rows = [...keys].map(
+			(k) => `${imdbIdOf(k)}\t${(5 + (Number(k) % 45) / 10).toFixed(1)}\t1000`
+		);
+		rows.push('tt0389557\t7.8\t90000', 'tt0273517\t6.9\t5000', 'tt9900001\t8.1\t1200');
+		return zlib.gzipSync(['tconst\taverageRating\tnumVotes', ...rows].join('\n') + '\n');
+	})();
+
+	const TMDB_KEY = 'e2e-tmdb-key-0123456789';
+	/** A fake TMDB: Zwartboek and De Tweeling (only without its year) and Parels & zwijnen. */
+	function tmdbRoute(url: URL, req: http.IncomingMessage, res: http.ServerResponse) {
+		const key =
+			url.searchParams.get('api_key') ?? req.headers.authorization?.replace(/^Bearer /, '');
+		if (key !== TMDB_KEY) return send(res, 401, { status_message: 'Invalid API key' });
+		const route = url.pathname.slice('/tmdb/3'.length);
+		const query = (url.searchParams.get('query') ?? '').toLowerCase();
+		if (route === '/configuration') return send(res, 200, { images: {} });
+		if (route === '/search/movie') {
+			const results =
+				query === 'zwartboek'
+					? [{ id: 9002 }]
+					: query === 'de tweeling' && !url.searchParams.get('year')
+						? [{ id: 9001 }]
+						: [];
+			return send(res, 200, { results });
+		}
+		if (route === '/search/tv') {
+			return send(res, 200, { results: query === 'parels & zwijnen' ? [{ id: 7001 }] : [] });
+		}
+		if (route === '/movie/9002') return send(res, 200, { id: 9002, imdb_id: 'tt0389557' });
+		if (route === '/movie/9001') return send(res, 200, { id: 9001, imdb_id: 'tt0273517' });
+		if (route === '/tv/7001/external_ids')
+			return send(res, 200, { id: 7001, imdb_id: 'tt9900001' });
+		return send(res, 404, { status_message: 'Not found' });
+	}
+
+	/** The fake provider's movies and series: Dutch and English categories, one title in two. */
+	const IMG = 'https://images.example/poster.jpg';
+	const VOD_CATEGORIES = [
+		{ category_id: '10', category_name: 'NL ▎NETFLIX', parent_id: 0 },
+		{ category_id: '11', category_name: 'NL ▎VIDEOLAND', parent_id: 0 },
+		{ category_id: '20', category_name: 'EN ▎HBO', parent_id: 0 }
+	];
+	const movie = (id: number, name: string, category: string, ext: string, added: number) => ({
+		num: id,
+		name,
+		stream_type: 'movie',
+		stream_id: id,
+		stream_icon: IMG,
+		rating: '7.5',
+		added: String(added),
+		category_id: category,
+		container_extension: ext
+	});
+	const MOVIES = [
+		movie(5001, 'NL ▎ De Tweeling (2002)', '10', 'mkv', 1_700_000_000),
+		movie(5002, 'NL ▎ Zwartboek', '10', 'mp4', 1_700_100_000),
+		movie(5002, 'NL ▎ Zwartboek', '11', 'mp4', 1_700_100_000),
+		movie(5003, 'NL ▎ Soldaat van Oranje - 1977', '11', 'mkv', 1_700_200_000),
+		movie(5004, 'EN ▎ Heat', '20', 'mkv', 1_700_300_000)
+	];
+	const SERIES_CATEGORIES = [
+		{ category_id: '30', category_name: 'NL ▎NPO +', parent_id: 0 },
+		{ category_id: '31', category_name: 'EN ▎HBO | PRIME VIDEO', parent_id: 0 }
+	];
+	const SERIES = [
+		{
+			series_id: 6001,
+			name: 'NL ▎ Parels &amp; zwijnen',
+			cover: IMG,
+			plot: 'Een sitcom over een restaurant.',
+			genre: 'Comedy',
+			releaseDate: '2023-01-04',
+			rating: '8',
+			backdrop_path: [IMG],
+			last_modified: '1700000000',
+			category_id: '30'
+		},
+		{
+			series_id: 6002,
+			name: 'EN ▎ The Wire',
+			cover: IMG,
+			plot: 'Baltimore.',
+			genre: 'Crime, Drama',
+			releaseDate: '2002-06-02',
+			rating: '9.3',
+			backdrop_path: [],
+			last_modified: '1700000000',
+			category_id: '31'
+		}
+	];
+	const episode = (id: number, season: number, num: number) => ({
+		id: String(id),
+		episode_num: num,
+		title: `Parels &amp; zwijnen - S0${season}E0${num}`,
+		container_extension: 'mkv',
+		info: { plot: `Aflevering ${num}.`, duration_secs: '30', movie_image: IMG },
+		season
+	});
+	function vodApi(action: string | null, q: URLSearchParams) {
+		const category = q.get('category_id');
+		switch (action) {
+			case 'get_vod_categories':
+				return VOD_CATEGORIES;
+			case 'get_series_categories':
+				return SERIES_CATEGORIES;
+			case 'get_vod_streams':
+				return MOVIES.filter((m) => !category || m.category_id === category);
+			case 'get_series':
+				return SERIES.filter((m) => !category || m.category_id === category);
+			case 'get_vod_info': {
+				const m = MOVIES.find((x) => String(x.stream_id) === q.get('vod_id'));
+				if (!m) return { info: [], movie_data: [] };
+				return {
+					info: {
+						plot: `Het verhaal van ${m.name.slice(5)}.`,
+						genre: 'Drama / Oorlog',
+						releasedate: '2006-09-14',
+						cast: 'Carice van Houten, Sebastian Koch',
+						director: 'Paul Verhoeven',
+						backdrop_path: [IMG],
+						duration_secs: 30
+					},
+					movie_data: {
+						stream_id: m.stream_id,
+						name: m.name,
+						container_extension: m.container_extension
+					}
+				};
+			}
+			case 'get_series_info': {
+				if (q.get('series_id') !== '6001') return { seasons: [], info: [], episodes: [] };
+				return {
+					seasons: [
+						{ season_number: 1, name: 'Seizoen 1', cover: IMG },
+						{ season_number: 2, name: 'Seizoen 2', cover: IMG }
+					],
+					info: { name: 'NL ▎ Parels &amp; zwijnen', plot: 'Een sitcom.', cast: 'Jacob Derwig' },
+					episodes: { '1': [episode(7001, 1, 1), episode(7002, 1, 2)], '2': [episode(7003, 2, 1)] }
+				};
+			}
+		}
+		return undefined;
+	}
+
+	function providerRoute(url: URL, req: http.IncomingMessage, res: http.ServerResponse) {
+		if (url.pathname === '/player_api.php') {
+			const q = url.searchParams;
+			if (q.get('username') !== PROVIDER.username || q.get('password') !== PROVIDER.password) {
+				return send(res, 200, { user_info: { auth: 0 } });
+			}
+			const vod = vodApi(q.get('action'), q);
+			if (vod !== undefined) return send(res, 200, vod);
+			if (q.get('action') === 'get_simple_data_table') {
+				return send(res, 200, providerListings(q.get('stream_id') ?? ''));
+			}
+			return send(res, 200, {
+				user_info: {
+					auth: 1,
+					status: 'Active',
+					active_cons: state.providerBusy ? '1' : '0',
+					max_connections: '1'
+				},
+				server_info: { timezone: 'Europe/Amsterdam' }
+			});
+		}
+		const vodFile = /^\/(movie|series)\/([^/]+)\/([^/]+)\/(\d+)\.(\w+)$/.exec(url.pathname);
+		if (vodFile) {
+			const [, , user, pass, id] = vodFile;
+			if (user !== PROVIDER.username || pass !== PROVIDER.password) return send(res, 401, {});
+			if (state.providerBusy) return send(res, 403, { error: 'Max connections reached' });
+			if (!req.headers.range || req.headers.range === 'bytes=0-') state.vodFiles.push(id);
+			// Heat is old MPEG-4 video with AC-3 audio (converted); the rest H.264/AAC with Dutch
+			// subtitles (copied).
+			const file = id === '5004' ? 'clip-mpeg4.mkv' : 'clip.mkv';
+			return sendFile(req, res, path.join(MEDIA_DIR, file), 'text/plain');
+		}
+		const timeshift = /^\/timeshift\/([^/]+)\/([^/]+)\/(\d+)\/([^/]+)\/(\d+)\.ts$/.exec(
+			url.pathname
+		);
+		if (timeshift) {
+			const [, user, pass, minutes, start, stream] = timeshift;
+			if (user !== PROVIDER.username || pass !== PROVIDER.password) return send(res, 401, {});
+			if (state.providerBusy) return send(res, 403, { error: 'Max connections reached' });
+			if (!req.headers.range) state.timeshifts.push({ stream, start, minutes: Number(minutes) });
+			return sendFile(req, res, RECORDING, 'video/mp2t');
+		}
+		return false;
+	}
+
 	/** Media endpoints backed by the generated test clip (H.264/AAC, 30 s). */
 	function mediaRoute(
 		pathname: string,
@@ -698,6 +988,7 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 	}
 
 	function send(res: http.ServerResponse, status: number, body?: unknown) {
+		addGuids(body);
 		res.writeHead(status, { 'content-type': 'application/json' });
 		res.end(body === undefined ? '' : JSON.stringify(body));
 	}
@@ -784,6 +1075,12 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 					return send(res, 200, Object.fromEntries(state.transcodes));
 				}
 				if (action === 'timelines') return send(res, 200, state.timelines);
+				if (action === 'timeshifts') return send(res, 200, state.timeshifts);
+				if (action === 'vod-files') return send(res, 200, state.vodFiles);
+				if (action === 'provider-busy' || action === 'provider-free') {
+					state.providerBusy = action === 'provider-busy';
+					return send(res, 200, { ok: true });
+				}
 				if (action === 'reset') {
 					state = initialState();
 					return send(res, 200, { ok: true });
@@ -865,6 +1162,12 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 			});
 
 			if (url.pathname.startsWith('/plextv/')) return plextv(req, url, res);
+			if (providerRoute(url, req, res) !== false) return;
+			if (url.pathname === '/imdb/title.ratings.tsv.gz') {
+				res.writeHead(200, { 'content-type': 'application/gzip' });
+				return res.end(IMDB_RATINGS);
+			}
+			if (url.pathname.startsWith('/tmdb/3/')) return tmdbRoute(url, req, res);
 
 			if (!state.online) {
 				// Simulate an unreachable server: drop the connection.

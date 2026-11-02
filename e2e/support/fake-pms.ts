@@ -14,6 +14,8 @@ export async function fakePms(
 		| 'with-dvr'
 		| 'occupy-tuner'
 		| 'free-tuner'
+		| 'provider-busy'
+		| 'provider-free'
 ) {
 	const response = await fetch(`${FAKE_PMS_URL}/__fake/${action}`, { method: 'POST' });
 	if (!response.ok) throw new Error(`fake PMS ${action} failed`);
@@ -61,4 +63,16 @@ export async function fakeTuner(): Promise<{
 	tunes: { channel: string; client: string; session: string; ok: boolean }[];
 }> {
 	return (await fetch(`${FAKE_PMS_URL}/__fake/tuner`)).json();
+}
+
+/** Catch-up recordings the app requested from the fake IPTV provider, oldest first. */
+export async function fakeTimeshifts(): Promise<
+	{ stream: string; start: string; minutes: number }[]
+> {
+	return (await fetch(`${FAKE_PMS_URL}/__fake/timeshifts`)).json();
+}
+
+/** Movie and episode files the app requested from the fake IPTV provider (by id). */
+export async function fakeVodFiles(): Promise<string[]> {
+	return (await fetch(`${FAKE_PMS_URL}/__fake/vod-files`)).json();
 }

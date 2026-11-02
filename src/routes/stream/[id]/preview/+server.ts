@@ -13,6 +13,7 @@ const MAX_BIF_BYTES = 64 * 1024 * 1024;
  */
 export const GET: RequestHandler = async (event) => {
 	const playback = requireStreamPlayback(event);
+	if (playback.iptv) error(404, 'Not found');
 	const time = Number(event.url.searchParams.get('t'));
 	if (!Number.isFinite(time) || time < 0) error(400, 'Invalid time');
 

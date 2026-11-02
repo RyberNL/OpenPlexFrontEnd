@@ -1,0 +1,13 @@
+# Optional: "Watch again" for IPTV catch-up, when Live TV comes from an Xtream Codes IPTV provider
+# through Threadfin. The app reads Threadfin's channel mapping (read-only) to learn which provider
+# stream each Live TV channel is and the provider login, and fetches recorded programmes itself.
+#
+# Use it by adding it to COMPOSE_FILE in .env, with the path of Threadfin's conf directory:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.threadfin.yml
+#   THREADFIN_CONF=/path/to/threadfin/conf
+services:
+  app:
+    environment:
+      THREADFIN_DIR: /threadfin
+    volumes:
+      - ${THREADFIN_CONF:?Set THREADFIN_CONF in .env}:/threadfin:ro

@@ -2,6 +2,32 @@
 
 What changed in each version of OpenPlexFrontEnd. The running version is shown under **Settings → About** and at the bottom of the sidebar.
 
+## [0.6.0] - 2026-11-02
+
+### Added
+
+- **IMDb ratings** on posters (a small IMDb badge), on details pages, and as an **IMDb rating** sort in every library. Plex titles get theirs from IMDb's daily ratings file, by the IMDb id Plex knows. IPTV movies and series are matched to IMDb through TMDB, which needs a free TMDB API key under Admin → IPTV; matching runs in the background.
+- **Sort direction**: every library sort can go either way (A → Z or Z → A, newest or oldest first, high → low or low → high).
+
+## [0.5.0] - 2026-11-02
+
+### Added
+
+- IPTV movies and episodes remember where you stopped: their details offer **Resume**, and they show under **Continue Watching** on Home with your Plex titles. Past 90% they count as watched, with the usual watched marks and an Unwatched filter for IPTV Films. Movies, seasons and whole shows can be marked watched or unwatched, and a show offers the next episode to watch. Progress is kept per user, by the app.
+
+### Fixed
+
+- Watch again rows in search and in Live TV cut long programme descriptions to two lines (they showed in full).
+- A title listed in several of the chosen IPTV categories now shows under each of them in the category filter.
+- Encoding on Intel GPUs whose driver supports only constant-quality encoding.
+
+## [0.4.0] - 2026-11-02
+
+### Added
+
+- **Watch again**: when Live TV comes from an IPTV provider with catch-up (Xtream Codes, through Threadfin), recorded programmes of the last few days can be watched. A Watch again tab in Live TV lists them per channel and day, and search finds them. Playback starts within seconds and can seek, pause, cast to a Chromecast and use AirPlay. Set up with `docker-compose.threadfin.yml` (see the operations guide).
+- **IPTV movies and series**: the IPTV provider's movies and series, in the categories an admin picks under Admin → IPTV, appear as the IPTV Films and IPTV Series libraries, with details, seasons and episodes, and in search. They play in the regular player: H.264 as it is, older video converted (on an Intel GPU with `docker-compose.vaapi.yml`), with the file's text subtitles. On phones they share one IPTV tab.
+
 ## [0.3.2] - 2026-10-27
 
 ### Fixed

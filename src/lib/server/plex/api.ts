@@ -1,17 +1,35 @@
+import { createHash } from 'node:crypto';
 /**
  * Typed, allow-listed Plex operations. Browsers can only reach Plex through these functions; there
  * is no generic path pass-through.
  */
 import { z } from 'zod';
 import type { Hub, Library, MediaItem, Page, Program, SearchResults } from '#lib/plex-types.js';
+import { catalog, catchupChannels, matchRecordings } from '../catchup/catalog';
+import { db } from '../db';
+import { withImdbRatings } from '../imdb/ratings';
+import { searchIptv } from '../iptv/catalog';
+import { providerAccount } from '../iptv/provider';
 import { PlexError, PlexNotFoundError } from './errors';
 import { plexId } from './http';
 import { imageUrl, presentItem } from './images';
+import { channels } from './livetv';
 import { toLibrary, toMediaItem } from './normalize';
 import { containerSchema, sectionsSchema, type RawMetadata } from './schemas';
 import type { PlexSession } from './session';
 
 /** Movie and TV libraries the user's Plex identity can access. */
+/**
+ * Plex items as the browser gets them: image URLs signed, IMDb rating added (by the IMDb id in
+ * their Guids: requests ask for those with GUIDS).
+ */
+function present(raws: RawMetadata[]) {
+	return withImdbRatings(raws.map((m) => presentItem(toMediaItem(m))));
+}
+
+/** Query parameter that makes Plex include each item's external ids (IMDb…). */
+const GUIDS = { includeGuids: 1 } as const;
+
 export async function libraries(plex: PlexSession): Promise<Library[]> {
 	const result = await plex.json('/library/sections', sectionsSchema);
 	return (result.MediaContainer.Directory ?? [])
@@ -23,14 +41,14 @@ export async function libraries(plex: PlexSession): Promise<Library[]> {
 const VIDEO_TYPES = new Set(['movie', 'show', 'season', 'episode', 'collection', 'clip']);
 
 async function hubs(plex: PlexSession, path: string): Promise<Hub[]> {
-	const result = await plex.json(path, containerSchema, { query: { count: 20 } });
+	const result = await plex.json(path, containerSchema, { query: { count: 20, ...GUIDS } });
 	return (result.MediaContainer.Hub ?? [])
 		.map((hub) => ({
 			id: hub.hubIdentifier,
 			title: hub.title,
 			type: hub.type,
 			more: !!hub.more,
-			items: (hub.Metadata ?? []).map((m) => presentItem(toMediaItem(m)))
+			items: present(hub.Metadata ?? [])
 		}))
 		.filter((hub) => hub.items.length > 0 && hub.items.every((i) => VIDEO_TYPES.has(i.type)));
 }
@@ -66,14 +84,55 @@ export async function discover(plex: PlexSession): Promise<Discover> {
 	return { featured, continueWatching, nextUp, recentlyAdded, recommended };
 }
 
+/**
+ * Library sorts: Plex's sort field (null: sorted by the app, see `imdbSortedPage`), the direction
+ * each starts in, and how its two directions are named.
+ */
 export const LIBRARY_SORTS = {
-	title: { label: 'Title', param: 'titleSort' },
-	added: { label: 'Date added', param: 'addedAt:desc' },
-	released: { label: 'Release date', param: 'originallyAvailableAt:desc' },
-	rating: { label: 'Rating', param: 'audienceRating:desc' },
-	duration: { label: 'Duration', param: 'duration:desc' }
-} as const;
+	title: { label: 'Title', param: 'titleSort', dir: 'asc', names: ['A → Z', 'Z → A'] },
+	added: {
+		label: 'Date added',
+		param: 'addedAt',
+		dir: 'desc',
+		names: ['Oldest first', 'Newest first']
+	},
+	released: {
+		label: 'Release date',
+		param: 'originallyAvailableAt',
+		dir: 'desc',
+		names: ['Oldest first', 'Newest first']
+	},
+	rating: {
+		label: 'Rating',
+		param: 'audienceRating',
+		dir: 'desc',
+		names: ['Low → high', 'High → low']
+	},
+	imdb: { label: 'IMDb rating', param: null, dir: 'desc', names: ['Low → high', 'High → low'] },
+	duration: {
+		label: 'Duration',
+		param: 'duration',
+		dir: 'desc',
+		names: ['Shortest first', 'Longest first']
+	}
+} as const satisfies Record<
+	string,
+	{ label: string; param: string | null; dir: SortDir; names: readonly [string, string] }
+>;
 export type LibrarySort = keyof typeof LIBRARY_SORTS;
+export type SortDir = 'asc' | 'desc';
+
+/** The sort choices for a library page: each sort and its two directions (ascending first). */
+export function sortChoices(exclude: LibrarySort[] = []) {
+	return Object.entries(LIBRARY_SORTS)
+		.filter(([value]) => !exclude.includes(value as LibrarySort))
+		.map(([value, s]) => ({
+			value,
+			label: s.label,
+			dir: s.dir as SortDir,
+			dirs: { asc: s.names[0], desc: s.names[1] }
+		}));
+}
 
 export const RESOLUTIONS = [
 	{ value: '4k', label: '4K' },
@@ -92,7 +151,11 @@ export type LibraryFilters = {
 
 /** Reads sort and filters from URL search params, dropping anything invalid. */
 export function parseLibraryQuery(params: URLSearchParams) {
-	const sort = (params.get('sort') ?? 'title') as LibrarySort;
+	const asked = params.get('sort') ?? 'title';
+	const sort: LibrarySort = asked in LIBRARY_SORTS ? (asked as LibrarySort) : 'title';
+	const dirParam = params.get('dir');
+	const dir: SortDir =
+		dirParam === 'asc' || dirParam === 'desc' ? dirParam : LIBRARY_SORTS[sort].dir;
 	const filters: LibraryFilters = {};
 	if (params.get('unwatched') === '1') filters.unwatched = true;
 	const genre = params.get('genre');
@@ -104,7 +167,7 @@ export function parseLibraryQuery(params: URLSearchParams) {
 	const resolution = params.get('res');
 	if (resolution && RESOLUTIONS.some((r) => r.value === resolution))
 		filters.resolution = resolution;
-	return { sort: sort in LIBRARY_SORTS ? sort : ('title' as LibrarySort), filters };
+	return { sort, dir, filters };
 }
 
 function filterQuery(filters: LibraryFilters) {
@@ -126,11 +189,21 @@ export async function library(plex: PlexSession, id: string) {
 export async function libraryPage(
 	plex: PlexSession,
 	sectionId: string,
-	options: { sort: LibrarySort; filters: LibraryFilters; offset: number; size: number }
+	options: {
+		sort: LibrarySort;
+		dir?: SortDir;
+		filters: LibraryFilters;
+		offset: number;
+		size: number;
+	}
 ): Promise<Page<MediaItem>> {
+	const dir = options.dir ?? LIBRARY_SORTS[options.sort].dir;
+	const param = LIBRARY_SORTS[options.sort].param;
+	if (param === null) return imdbSortedPage(plex, sectionId, { ...options, dir });
 	const result = await plex.json(`/library/sections/${plexId(sectionId)}/all`, containerSchema, {
 		query: {
-			sort: LIBRARY_SORTS[options.sort].param,
+			...GUIDS,
+			sort: `${param}:${dir}`,
 			...filterQuery(options.filters),
 			'X-Plex-Container-Start': options.offset,
 			'X-Plex-Container-Size': Math.min(options.size, 200)
@@ -138,9 +211,61 @@ export async function libraryPage(
 	});
 	const container = result.MediaContainer;
 	return {
-		items: (container.Metadata ?? []).map((m) => presentItem(toMediaItem(m))),
+		items: present(container.Metadata ?? []),
 		offset: container.offset ?? options.offset,
 		total: container.totalSize ?? container.size ?? 0
+	};
+}
+
+/** Whole libraries sorted by IMDb rating, kept briefly while the user scrolls through them. */
+const IMDB_SORT_TTL = 2 * 60_000;
+const imdbSorted = new Map<string, { at: number; items: Promise<MediaItem[]> }>();
+
+/** Rated titles by their IMDb rating; titles without one last, by title. */
+export function compareImdb(dir: SortDir) {
+	const rating = (item: MediaItem) => item.ratings.find((r) => r.source === 'IMDb')?.value;
+	return (a: MediaItem, b: MediaItem) => {
+		const ra = rating(a);
+		const rb = rating(b);
+		if (ra === undefined || rb === undefined) {
+			if (ra !== rb) return ra === undefined ? 1 : -1;
+			return a.title.localeCompare(b.title);
+		}
+		return (dir === 'asc' ? ra - rb : rb - ra) || a.title.localeCompare(b.title);
+	};
+}
+
+/**
+ * A page of a library sorted by IMDb rating, which Plex can't sort by: the app reads the whole
+ * (filtered) library and sorts it.
+ */
+async function imdbSortedPage(
+	plex: PlexSession,
+	sectionId: string,
+	options: { dir: SortDir; filters: LibraryFilters; offset: number; size: number }
+): Promise<Page<MediaItem>> {
+	const user = createHash('sha256')
+		.update(await plex.token())
+		.digest('base64url');
+	const key = `${user}|${sectionId}|${JSON.stringify(options.filters)}`;
+	const now = Date.now();
+	let hit = imdbSorted.get(key);
+	if (!hit || now - hit.at > IMDB_SORT_TTL) {
+		for (const [k, v] of imdbSorted) if (now - v.at > IMDB_SORT_TTL) imdbSorted.delete(k);
+		const items = plex
+			.json(`/library/sections/${plexId(sectionId)}/all`, containerSchema, {
+				query: { ...GUIDS, sort: 'titleSort', ...filterQuery(options.filters) }
+			})
+			.then((result) => present(result.MediaContainer.Metadata ?? []));
+		hit = { at: now, items };
+		imdbSorted.set(key, hit);
+		items.catch(() => imdbSorted.delete(key));
+	}
+	const all = [...(await hit.items)].sort(compareImdb(options.dir));
+	return {
+		items: all.slice(options.offset, options.offset + Math.min(options.size, 200)),
+		offset: options.offset,
+		total: all.length
 	};
 }
 
@@ -180,6 +305,20 @@ export async function libraryOptions(plex: PlexSession, sectionId: string, type:
 	};
 }
 
+/** A letter index (A–Z order) for titles sorted Z → A: the letters reversed, offsets recounted. */
+export function lettersInOrder<T extends { letter: string; offset: number; count: number }>(
+	index: T[],
+	dir: SortDir
+) {
+	if (dir === 'asc') return index;
+	let offset = 0;
+	return [...index].reverse().map((entry) => {
+		const moved = { ...entry, offset };
+		offset += entry.count;
+		return moved;
+	});
+}
+
 /** Offsets of the first item per starting letter, for the A–Z jump bar (title sort only). */
 export async function letterIndex(plex: PlexSession, sectionId: string, filters: LibraryFilters) {
 	const result = await plex.json(
@@ -202,7 +341,7 @@ export async function itemDetails(plex: PlexSession, id: string): Promise<MediaI
 			query: { includeExtras: 1, includeMarkers: 1, includeChapters: 1, includeOnDeck: 1 }
 		});
 		const raw = result.MediaContainer.Metadata?.[0];
-		return raw ? presentItem(toMediaItem(raw)) : null;
+		return raw ? present([raw])[0] : null;
 	} catch (error) {
 		if (error instanceof PlexNotFoundError) return null;
 		throw error;
@@ -211,8 +350,10 @@ export async function itemDetails(plex: PlexSession, id: string): Promise<MediaI
 
 /** Seasons of a show, or episodes of a season. */
 export async function children(plex: PlexSession, id: string): Promise<MediaItem[]> {
-	const result = await plex.json(`/library/metadata/${plexId(id)}/children`, containerSchema);
-	return (result.MediaContainer.Metadata ?? []).map((m) => presentItem(toMediaItem(m)));
+	const result = await plex.json(`/library/metadata/${plexId(id)}/children`, containerSchema, {
+		query: GUIDS
+	});
+	return present(result.MediaContainer.Metadata ?? []);
 }
 
 /**
@@ -235,7 +376,7 @@ export function pickNextEpisode(episodes: MediaItem[]): MediaItem | null {
 
 async function showEpisodes(plex: PlexSession, showId: string) {
 	const result = await plex.json(`/library/metadata/${plexId(showId)}/allLeaves`, containerSchema);
-	return (result.MediaContainer.Metadata ?? []).map((m) => presentItem(toMediaItem(m)));
+	return present(result.MediaContainer.Metadata ?? []);
 }
 
 export async function nextEpisode(plex: PlexSession, showId: string) {
@@ -261,7 +402,7 @@ export async function episodeAfter(
 }
 
 function items(result: { MediaContainer: { Metadata?: RawMetadata[] } }) {
-	return (result.MediaContainer.Metadata ?? []).map((m) => presentItem(toMediaItem(m)));
+	return present(result.MediaContainer.Metadata ?? []);
 }
 
 /** Collections of a library. */
@@ -273,7 +414,11 @@ export async function collections(plex: PlexSession, sectionId: string) {
 
 /** Items of a collection, in the collection's order. */
 export async function collectionItems(plex: PlexSession, id: string) {
-	return items(await plex.json(`/library/collections/${plexId(id)}/children`, containerSchema));
+	return items(
+		await plex.json(`/library/collections/${plexId(id)}/children`, containerSchema, {
+			query: GUIDS
+		})
+	);
 }
 
 /** The user's video playlists (audio and photo playlists are excluded). */
@@ -298,7 +443,9 @@ export async function playlist(plex: PlexSession, id: string) {
 }
 
 export async function playlistItems(plex: PlexSession, id: string) {
-	return items(await plex.json(`/playlists/${plexId(id)}/items`, containerSchema));
+	return items(
+		await plex.json(`/playlists/${plexId(id)}/items`, containerSchema, { query: GUIDS })
+	);
 }
 
 /** Movies and shows featuring a person, across the user's libraries. */
@@ -370,19 +517,27 @@ export async function search(plex: PlexSession, query: string): Promise<SearchRe
 		episodes: [],
 		people: [],
 		collections: [],
-		programs: []
+		programs: [],
+		recordings: []
 	};
 	if (q.length < 2) return empty;
 
-	const [library, tv] = await Promise.all([
+	const [library, tv, iptv] = await Promise.all([
 		plex.json('/hubs/search', containerSchema, {
-			query: { query: q, limit: 12, includeCollections: 1 }
+			query: { query: q, limit: 12, includeCollections: 1, ...GUIDS }
 		}),
-		liveTv(plex)
+		liveTv(plex),
+		// The IPTV provider's movies and series (the categories an admin chose).
+		(async () => (providerAccount() ? searchIptv(db(), q) : { movies: [], shows: [] }))().catch(
+			(error) => {
+				console.warn('IPTV search failed:', error);
+				return { movies: [], shows: [] };
+			}
+		)
 	]);
 	const results = { ...empty };
 	for (const hub of library.MediaContainer.Hub ?? []) {
-		const media = (hub.Metadata ?? []).map((m) => presentItem(toMediaItem(m)));
+		const media = present(hub.Metadata ?? []);
 		if (hub.type === 'movie') results.movies = media;
 		else if (hub.type === 'show') results.shows = media;
 		else if (hub.type === 'episode') results.episodes = media;
@@ -398,7 +553,23 @@ export async function search(plex: PlexSession, query: string): Promise<SearchRe
 			}
 		}
 	}
+	results.movies = [...results.movies, ...iptv.movies];
+	results.shows = [...results.shows, ...iptv.shows];
 	if (tv) {
+		// Recorded programmes (IPTV catch-up) of the user's channels, alongside the guide search.
+		const recordings = catchupChannels().size
+			? channels(plex, tv)
+					.then(async (lineup) =>
+						matchRecordings(await catalog(lineup.map((c) => c.id)), q).map((r) => ({
+							...r,
+							channel: lineup.find((c) => c.id === r.channelId)
+						}))
+					)
+					.catch((error) => {
+						console.warn('Catch-up search failed:', error);
+						return [];
+					})
+			: [];
 		const guide = await plex
 			.json(`/${encodeURIComponent(tv.epg).replace(/%3A/gi, ':')}/hubs/search`, containerSchema, {
 				query: { query: q, limit: 10 }
@@ -418,6 +589,7 @@ export async function search(plex: PlexSession, query: string): Promise<SearchRe
 			.filter((p) => p.endsAt > now)
 			.sort((a, b) => a.beginsAt - b.beginsAt)
 			.slice(0, 10);
+		results.recordings = await recordings;
 	}
 	return results;
 }

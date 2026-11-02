@@ -22,6 +22,7 @@
 		<h1 class="text-2xl font-bold">Users</h1>
 		<div class="flex gap-2">
 			<a class="btn btn-secondary" href={resolve('/(app)/admin/plex')}>Plex server</a>
+			<a class="btn btn-secondary" href={resolve('/(app)/admin/iptv')}>IPTV</a>
 			<a class="btn btn-secondary" href={resolve('/(app)/admin/audit')}>Audit log</a>
 			<button
 				type="button"

@@ -27,6 +27,7 @@
 	const fraction = $derived(progress(item));
 	const unwatched = $derived(unwatchedCount(item));
 	const sub = $derived(subtitle(item));
+	const imdb = $derived(item.ratings.find((r) => r.source === 'IMDb')?.value);
 </script>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- href comes from itemHref(), which uses resolve() -->
@@ -53,6 +54,13 @@
 			<div class="flex h-full items-center justify-center p-2 text-center text-sm text-muted">
 				{item.title}
 			</div>
+		{/if}
+		{#if imdb !== undefined}
+			<span
+				class="absolute top-1.5 left-1.5 rounded bg-[#f5c518] px-1 text-[11px] leading-5 font-bold text-black tabular-nums shadow"
+				aria-label="IMDb rating {imdb.toFixed(1)}"
+				data-testid="imdb-badge"><span aria-hidden="true">IMDb {imdb.toFixed(1)}</span></span
+			>
 		{/if}
 		{#if item.watched}
 			<span

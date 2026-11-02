@@ -5,18 +5,19 @@
 
 	let { data, children }: LayoutProps = $props();
 
-	const sections = [
+	const sections = $derived([
 		{ href: resolve('/(app)/live'), label: 'Channels' },
 		{ href: resolve('/(app)/live/guide'), label: 'Guide' },
-		{ href: resolve('/(app)/live/whats-on'), label: "What's On" }
-	];
+		{ href: resolve('/(app)/live/whats-on'), label: "What's On" },
+		...(data.catchup ? [{ href: resolve('/(app)/live/watch-again'), label: 'Watch again' }] : [])
+	]);
 </script>
 
 {#if data.dvr}
 	<div class="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 pt-6 md:px-8">
 		<h1 class="text-3xl font-bold">Live TV</h1>
 		<nav aria-label="Live TV sections">
-			<ul class="flex gap-1">
+			<ul class="flex flex-wrap gap-1">
 				{#each sections as section (section.href)}
 					<li>
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefs built with resolve() -->

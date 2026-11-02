@@ -2,6 +2,11 @@ import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks'
 import { createAuthHandle } from '#lib/server/auth/handle.js';
 import { pruneChallenges } from '#lib/server/auth/passkeys.js';
 import { prepareSetup } from '#lib/server/auth/setup.js';
+import { clearDownloads } from '#lib/server/catchup/download.js';
+import { downloadsRoot } from '#lib/server/catchup/play.js';
+import { transcodesRoot } from '#lib/server/iptv/play.js';
+import { useImdbRatings } from '#lib/server/imdb/ratings.js';
+import { scheduleImdbJobs } from '#lib/server/iptv/imdb-sync.js';
 import { config } from '#lib/server/config.js';
 import { db } from '#lib/server/db/index.js';
 import { PlexUnreachableError } from '#lib/server/plex/errors.js';
@@ -13,6 +18,12 @@ export const init: ServerInit = () => {
 	config();
 	// Opening the database applies pending migrations.
 	prepareSetup(db(), config().publicOrigin);
+	// Catch-up downloads and IPTV transcodes of playbacks that ended with the previous run.
+	clearDownloads(downloadsRoot());
+	clearDownloads(transcodesRoot());
+	// IMDb ratings: shown on titles from the stored ratings, which a daily job keeps current.
+	useImdbRatings(db);
+	scheduleImdbJobs(db);
 	setInterval(() => pruneChallenges(db()), 10 * 60_000).unref();
 	setInterval(() => void sweepStalePlaybacks(db()), 30_000).unref();
 };

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Capabilities, PlaybackMethod, Quality } from '#lib/playback.js';
 import type { ClientIdentity } from '../plex/http';
+import type { CatchupJob } from '../catchup/download';
 import type { Bif } from './bif';
 
 /** One player instance: what is playing, how, and for whom. Server-side only. */
@@ -52,6 +53,13 @@ export type PlaybackSession = {
 		sessionKey: string;
 		reportedAt: number;
 	};
+	/**
+	 * A stream the app makes itself from the IPTV provider, as HLS segments on disk: a catch-up
+	 * recording (see startCatchup) or a movie or episode (see startIptvPlayback). Plex isn't
+	 * involved: nothing is reported to it and there is no PMS transcode. `subtitles`: the file the
+	 * selected subtitle is written to (WebVTT, item times), if one is on.
+	 */
+	iptv?: { itemId: string; job: CatchupJob; subtitles?: string };
 	/**
 	 * Stands in for `id` in /stream URLs for devices that fetch the stream themselves, without the
 	 * session cookie (AirPlay, Chromecast). Made on request, see `castIdFor`.

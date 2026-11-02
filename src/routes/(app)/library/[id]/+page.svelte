@@ -9,8 +9,12 @@
 	let { data }: PageProps = $props();
 
 	let grid: VirtualGrid | undefined = $state();
+	let dirSelect: HTMLSelectElement | undefined = $state();
+	const currentSort = $derived(data.sorts.find((s) => s.value === data.sort));
 	let filtersOpen = $state(false);
 	const lib = $derived(data.library);
+	/** A library of the IPTV provider: categories instead of genres, no watch state. */
+	const iptv = $derived(lib.id.startsWith('iptv-'));
 	const query = $derived(appPage.url.search);
 	const activeFilters = $derived(
 		[
@@ -43,15 +47,29 @@
 <SearchBar />
 <div class="px-4 py-6 md:px-8">
 	<header class="flex flex-wrap items-end justify-between gap-3">
-		<a
-			href={resolve('/(app)/library/[id]/collections', { id: lib.id })}
-			class="btn btn-secondary order-last">Collections</a
-		>
+		{#if !iptv}
+			<a
+				href={resolve('/(app)/library/[id]/collections', { id: lib.id })}
+				class="btn btn-secondary order-last">Collections</a
+			>
+		{/if}
+		{#each data.iptv as other (other.id)}
+			<a
+				href={resolve('/(app)/library/[id]', { id: other.id })}
+				class="btn btn-secondary order-last">{other.title}</a
+			>
+		{/each}
 		<div>
 			<h1 class="text-2xl font-bold">{lib.title}</h1>
 			<p class="text-sm text-muted" role="status">
 				{data.page.total}
-				{lib.type === 'movie' ? 'movies' : 'shows'}
+				{lib.type === 'movie'
+					? data.page.total === 1
+						? 'movie'
+						: 'movies'
+					: data.page.total === 1
+						? 'show'
+						: 'shows'}
 			</p>
 		</div>
 	</header>
@@ -67,24 +85,41 @@
 		<div class="flex flex-wrap items-center gap-3">
 			<div class="flex items-center gap-2">
 				<label for="sort" class="text-sm text-muted">Sort</label>
-				<select id="sort" name="sort" class="input w-auto">
+				<!-- Another sort starts in its own direction. -->
+				<select
+					id="sort"
+					name="sort"
+					class="input w-auto"
+					onchange={(e) => {
+						const chosen = data.sorts.find((s) => s.value === e.currentTarget.value);
+						if (dirSelect && chosen) dirSelect.value = chosen.dir;
+					}}
+				>
 					{#each data.sorts as option (option.value)}
 						<option value={option.value} selected={data.sort === option.value}
 							>{option.label}</option
 						>
 					{/each}
 				</select>
+				<label for="dir" class="sr-only">Order</label>
+				<select id="dir" name="dir" class="input w-auto" bind:this={dirSelect}>
+					{#each ['desc', 'asc'] as const as dir (dir)}
+						<option value={dir} selected={data.dir === dir}>{currentSort?.dirs[dir]}</option>
+					{/each}
+				</select>
 			</div>
-			<label class="flex min-h-11 items-center gap-2 rounded-lg px-1">
-				<input
-					type="checkbox"
-					name="unwatched"
-					value="1"
-					checked={data.filters.unwatched}
-					class="h-5 w-5 rounded border-border bg-bg text-accent"
-				/>
-				Unwatched
-			</label>
+			{#if !iptv || lib.type === 'movie'}
+				<label class="flex min-h-11 items-center gap-2 rounded-lg px-1">
+					<input
+						type="checkbox"
+						name="unwatched"
+						value="1"
+						checked={data.filters.unwatched}
+						class="h-5 w-5 rounded border-border bg-bg text-accent"
+					/>
+					Unwatched
+				</label>
+			{/if}
 			<button
 				type="button"
 				class="btn btn-secondary"
@@ -102,9 +137,9 @@
 			hidden={!filtersOpen && !activeFilters}
 		>
 			<div class="field">
-				<label for="genre">Genre</label>
+				<label for="genre">{iptv ? 'Category' : 'Genre'}</label>
 				<select id="genre" name="genre" class="input">
-					<option value="">All genres</option>
+					<option value="">{iptv ? 'All categories' : 'All genres'}</option>
 					{#each data.options.genres as g (g.value)}
 						<option value={g.value} selected={data.filters.genre === g.value}>{g.label}</option>
 					{/each}
@@ -119,17 +154,19 @@
 					{/each}
 				</select>
 			</div>
-			<div class="field">
-				<label for="rating">Content rating</label>
-				<select id="rating" name="rating" class="input">
-					<option value="">All ratings</option>
-					{#each data.options.contentRatings as r (r.value)}
-						<option value={r.value} selected={data.filters.contentRating === r.value}
-							>{r.label}</option
-						>
-					{/each}
-				</select>
-			</div>
+			{#if data.options.contentRatings.length}
+				<div class="field">
+					<label for="rating">Content rating</label>
+					<select id="rating" name="rating" class="input">
+						<option value="">All ratings</option>
+						{#each data.options.contentRatings as r (r.value)}
+							<option value={r.value} selected={data.filters.contentRating === r.value}
+								>{r.label}</option
+							>
+						{/each}
+					</select>
+				</div>
+			{/if}
 			{#if data.options.resolutions.length}
 				<div class="field">
 					<label for="res">Resolution</label>

@@ -20,6 +20,7 @@ Settings come from `.env` (see `.env.example`).
 | `HTTP_PORT`          | no       | Bundled Caddy only: host port for HTTP (default 80; Let's Encrypt needs 80 reachable from the internet).                                                                                                                                         |
 | `HTTPS_PORT`         | no       | Bundled Caddy only: host port for HTTPS and HTTP/3 (default 443).                                                                                                                                                                                |
 | `AUTH_RATE_LIMIT`    | no       | Sign-in and MFA attempts allowed per IP address per 5 minutes (default 20). To change it, also add it to the app's `environment` in `docker-compose.yml`.                                                                                        |
+| `THREADFIN_CONF`     | no       | Watch again only: Threadfin's `conf` directory on the host (see [Watch again](#watch-again-iptv-catch-up)).                                                                                                                                      |
 
 The app container also sets these itself: `DATA_DIR=/data` (the database volume), `ORIGIN` (from `PUBLIC_ORIGIN`, so request URLs never come from client headers), and `ADDRESS_HEADER=x-forwarded-for` with `XFF_DEPTH=1` (the client IP as Caddy saw it; Caddy replaces any `X-Forwarded-For` a client sends).
 
@@ -61,6 +62,40 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.host-network.yml
 and recreate the app with `docker compose up -d`. The app then listens directly on `APP_BIND:APP_PORT` (keep `APP_BIND=127.0.0.1` for a proxy on the same host). To check, play something and look in Plex's log (`Plex Media Server.log`): requests from the app should show `(Subnet)` or `(LAN)`, not `(WAN)`.
 
 Don't put Docker's networks in **"List of IP addresses and networks that are allowed without auth"** to achieve this: that gives every device on them full access to Plex without signing in. The app doesn't need it; it always sends its own token.
+
+### Watch again (IPTV catch-up)
+
+Many IPTV providers record their channels for a few days ("catch-up", "archive" or "TV archive"). Plex doesn't know about that, but when Live TV comes from an **Xtream Codes** provider through **Threadfin**, the app can offer it: a **Watch again** tab in Live TV lists each channel's recorded programmes by day, and search finds them too.
+
+Mount Threadfin's configuration directory into the app (read-only) by adding to `.env`:
+
+```sh
+COMPOSE_FILE=docker-compose.yml:docker-compose.threadfin.yml
+THREADFIN_CONF=/path/to/threadfin/conf
+```
+
+(with the host network: `COMPOSE_FILE=docker-compose.yml:docker-compose.host-network.yml:docker-compose.threadfin.yml`), then `docker compose up -d`. The app reads `xepg.json` there to learn which provider stream each Live TV channel is and the provider login; the login never leaves the server. Only channels whose provider stream has catch-up show up, and everyone who can watch Live TV can watch its recordings.
+
+How it plays: the app fetches the recording from the provider (usually far faster than real time) and cuts it into HLS segments with ffmpeg, without converting it, under `catchup/` in the data volume. Playback starts after a few seconds and can seek in what has arrived; the files are deleted when playback ends. A programme takes about as much disk space as its broadcast (roughly 1.5 GB per hour in HD) while it plays. Most IPTV accounts allow **one stream at a time**: while a recording is being fetched (a few minutes), Live TV can't tune, and the other way round; the player says so and offers to try again.
+
+Recordings are H.264 with AAC audio, like most IPTV, and play as they are. Teletext subtitles are not shown yet.
+
+### IPTV movies and series
+
+The same Xtream Codes provider usually offers movies and series too. With Threadfin mounted (see above), an administrator chooses which of the provider's categories to offer under **Admin → IPTV** (providers have hundreds, in many languages). They then appear as the **IPTV Films** and **IPTV Series** libraries, with the categories as a filter, and in search. On phones, both share one **IPTV** tab.
+
+Playing a title: the app reads it from the provider with ffmpeg, starting where you start or seek to, and serves it as HLS from the data volume (deleted when playback ends). H.264 video is passed through as it is, and audio becomes stereo AAC where needed. Other video (older Xvid files, HEVC) has to be converted, which is heavy work:
+
+- With an **Intel GPU**, let the app use it: add `docker-compose.vaapi.yml` to `COMPOSE_FILE` and set `RENDER_GID` to the host's `render` group id (`getent group render | cut -d: -f3`) in `.env`. The app checks once whether the GPU works and uses it from then on.
+- Without it, such videos are converted on the CPU at no more than 720p, which small servers may not manage in real time.
+
+Text subtitles in the file are shown (Dutch ones by default for films in another language); image subtitles are not. Watch progress isn't kept for IPTV titles. A title uses the provider account's connection for as long as it plays, so with a one-stream subscription Live TV and Watch again can't play meanwhile (and the other way round).
+
+### IMDb ratings
+
+Posters, details pages and the **IMDb rating** sort use IMDb's ratings. The app downloads IMDb's official ratings file (about 8 MB, [non-commercial use](https://developer.imdb.com/non-commercial-datasets/)) once a day into its database and matches Plex titles by the IMDb id Plex has for them.
+
+IPTV movies and series have no IMDb id, so the app looks them up on TMDB by title and year. That needs a free TMDB API key: create an account at themoviedb.org, request an API key under Settings → API, and paste the “API Read Access Token” (or the “API Key”) under **Admin → IPTV → IMDb ratings**. The first matching of a large catalogue takes a while (a few lookups per second, in the background); the page shows how many titles are matched. A title TMDB finds no match for is tried again a week later.
 
 ## First run and recovery
 

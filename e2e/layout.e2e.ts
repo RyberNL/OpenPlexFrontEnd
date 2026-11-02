@@ -8,6 +8,7 @@ const WIDTHS = [360, 390, 768, 1440, 2560];
 const PAGES = [
 	'/',
 	'/libraries',
+	'/live/watch-again',
 	'/settings/account',
 	'/settings/security',
 	'/settings/about',

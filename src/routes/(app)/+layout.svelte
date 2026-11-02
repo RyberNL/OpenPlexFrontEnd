@@ -8,7 +8,8 @@
 
 	let { data, children }: LayoutProps = $props();
 
-	type NavItem = { href: string; label: string; icon: IconName };
+	/** `match`: the item is current on every page under this path. */
+	type NavItem = { href: string; label: string; icon: IconName; match?: string };
 
 	const libraryItems = $derived<NavItem[]>(
 		data.libraries.map((l) => ({
@@ -29,19 +30,25 @@
 	/** Libraries as tabs of their own while they fit; with more, one tab that lists them. */
 	const MAX_LIBRARY_TABS = 3;
 
+	/** Plex libraries get tabs; the IPTV provider's libraries share one. */
+	const plexLibraryItems = $derived(libraryItems.filter((l) => !l.href.includes('/iptv-')));
+	const iptvItem = $derived(libraryItems.find((l) => l.href.includes('/iptv-')));
+
 	const tabs = $derived<NavItem[]>([
 		{ href: resolve('/(app)'), label: 'Home', icon: 'home' },
-		...(libraryItems.length <= MAX_LIBRARY_TABS
-			? libraryItems
+		...(plexLibraryItems.length <= MAX_LIBRARY_TABS
+			? plexLibraryItems
 			: [{ href: resolve('/(app)/libraries'), label: 'Libraries', icon: 'libraries' as IconName }]),
+		...(iptvItem ? [{ ...iptvItem, label: 'IPTV', match: '/library/iptv-' }] : []),
 		...(data.liveTv
 			? [{ href: resolve('/(app)/live'), label: 'Live TV', icon: 'live' as IconName }]
 			: []),
 		{ href: resolve('/(app)/settings/account'), label: 'Account', icon: 'user' }
 	]);
 
-	function active(href: string) {
+	function active({ href, match }: NavItem) {
 		const path = page.url.pathname;
+		if (match) return path.startsWith(match);
 		if (href === '/') return path === '/';
 		if (href === '/libraries') return path === '/libraries' || path.startsWith('/library/');
 		if (href === '/settings/account')
@@ -70,7 +77,7 @@
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefs built with resolve() above -->
 				<a
 					href={item.href}
-					aria-current={active(item.href) ? 'page' : undefined}
+					aria-current={active(item) ? 'page' : undefined}
 					class="flex min-h-11 items-center gap-3 rounded-lg px-3 text-muted hover:bg-surface-2 hover:text-text aria-[current=page]:bg-surface-2 aria-[current=page]:text-text"
 				>
 					<Icon name={item.icon} size={20} />
@@ -127,7 +134,7 @@
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefs built with resolve() above -->
 				<a
 					href={tab.href}
-					aria-current={active(tab.href) ? 'page' : undefined}
+					aria-current={active(tab) ? 'page' : undefined}
 					class="flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs text-muted aria-[current=page]:text-accent"
 				>
 					<Icon name={tab.icon} size={22} />

@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { followFile } from '#lib/server/catchup/stream.js';
 import { PlexError } from '#lib/server/plex/errors.js';
 import { hlsRequest, plexOfPlayback, requireStreamPlayback } from '#lib/server/playback/relay.js';
 import { TRANSCODE_BASE } from '#lib/server/playback/playlist.js';
@@ -15,6 +16,14 @@ const HEADERS = {
  */
 export const GET: RequestHandler = async (event) => {
 	const playback = requireStreamPlayback(event);
+	if (playback.iptv) {
+		// An IPTV title's subtitle, as ffmpeg writes it (WebVTT with item times).
+		const file = playback.iptv.subtitles;
+		if (!file) error(404, 'No subtitle selected');
+		return new Response(followFile(file, playback.iptv.job, event.request.signal), {
+			headers: { ...HEADERS, 'content-type': 'text/vtt; charset=utf-8' }
+		});
+	}
 	const subtitle = playback.subtitle;
 	if (!subtitle) error(404, 'No subtitle selected');
 	const plex = plexOfPlayback(playback);

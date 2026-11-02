@@ -1,4 +1,6 @@
 import type { Library } from '#lib/plex-types.js';
+import { db } from '#lib/server/db/index.js';
+import { iptvLibraries } from '#lib/server/iptv/catalog.js';
 import { libraries, liveTv } from '#lib/server/plex/api.js';
 import { userPlex } from '#lib/server/plex/request.js';
 import type { LayoutServerLoad } from './$types';
@@ -19,7 +21,8 @@ export const load: LayoutServerLoad = async (event) => {
 			username: user.username,
 			isAdmin: user.role === 'admin'
 		},
-		libraries: nav,
+		/** Plex libraries, then the IPTV provider's (when an admin chose categories). */
+		libraries: [...nav, ...iptvLibraries(db())],
 		/** The server has a DVR, so Live TV is offered. */
 		liveTv: live
 	};

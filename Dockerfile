@@ -22,6 +22,10 @@ ENV NODE_ENV=production \
 	ADDRESS_HEADER=x-forwarded-for \
 	XFF_DEPTH=1
 WORKDIR /app
+# ffmpeg turns IPTV catch-up recordings, movies and series into HLS. The Intel VA-API drivers let it
+# convert video on an Intel GPU (see docker-compose.vaapi.yml); they exist for x86-64 only.
+RUN apk add --no-cache ffmpeg \
+	&& (apk add --no-cache intel-media-driver libva-intel-driver || true)
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/build ./build

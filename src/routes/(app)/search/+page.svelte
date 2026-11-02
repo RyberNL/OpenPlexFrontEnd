@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PosterCard from '#lib/components/PosterCard.svelte';
+	import RecordingRow from '#lib/components/RecordingRow.svelte';
 	import { searchDraft } from '#lib/search-draft.svelte.js';
 	import type { SearchResults } from '#lib/plex-types.js';
 	import type { PageProps } from './$types';
@@ -31,7 +32,8 @@
 					results.episodes.length +
 					results.people.length +
 					results.collections.length +
-					results.programs.length
+					results.programs.length +
+					results.recordings.length
 			: 0
 	);
 
@@ -101,7 +103,7 @@
 			name="q"
 			type="search"
 			class="input text-lg"
-			placeholder="Search movies, shows, people…"
+			placeholder="Search movies, shows, people, TV…"
 			autocomplete="off"
 			bind:value={query}
 			bind:this={input}
@@ -155,6 +157,16 @@
 									<span class="text-sm">{person.name}</span>
 								</a>
 							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+			{#if results.recordings.length}
+				<section aria-label="Watch again">
+					<h2 class="text-lg font-semibold">Watch again</h2>
+					<ul class="mt-3 grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-2">
+						{#each results.recordings as recording (recording.id)}
+							<li><RecordingRow {recording} withDate /></li>
 						{/each}
 					</ul>
 				</section>

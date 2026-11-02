@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { blob, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+	blob,
+	index,
+	integer,
+	primaryKey,
+	real,
+	sqliteTable,
+	text,
+	uniqueIndex
+} from 'drizzle-orm/sqlite-core';
 
 /** Unix epoch milliseconds. */
 const timestamp = (name: string) => integer(name, { mode: 'number' });
@@ -182,4 +191,45 @@ export const userPrefs = sqliteTable('user_prefs', {
 export const appSettings = sqliteTable('app_settings', {
 	key: text('key').primaryKey(),
 	value: text('value').notNull()
+});
+
+/**
+ * Watch progress of the IPTV provider's movies and episodes (Plex keeps it for its own items).
+ * `offset`: where the user stopped (ms); `watched`: seen to the end at least once.
+ */
+export const iptvProgress = sqliteTable(
+	'iptv_progress',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => users.id, { onDelete: 'cascade' }),
+		itemId: text('item_id').notNull(),
+		offset: integer('offset').notNull().default(0),
+		duration: integer('duration'),
+		watched: integer('watched', { mode: 'boolean' }).notNull().default(false),
+		viewCount: integer('view_count').notNull().default(0),
+		updatedAt: integer('updated_at').notNull()
+	},
+	(t) => [
+		primaryKey({ columns: [t.userId, t.itemId] }),
+		index('iptv_progress_user_updated').on(t.userId, t.updatedAt)
+	]
+);
+
+/** IMDb's ratings, from its daily dataset (title.ratings.tsv.gz), by title id ("tt0111161"). */
+export const imdbRatings = sqliteTable('imdb_ratings', {
+	tconst: text('tconst').primaryKey(),
+	rating: real('rating').notNull(),
+	votes: integer('votes').notNull()
+});
+
+/**
+ * Which IMDb title an IPTV movie or show is (found through TMDB); `imdbId` null when none was
+ * found (tried again after a while, see `checkedAt`).
+ */
+export const iptvImdb = sqliteTable('iptv_imdb', {
+	itemId: text('item_id').primaryKey(),
+	imdbId: text('imdb_id'),
+	tmdbId: integer('tmdb_id'),
+	checkedAt: integer('checked_at').notNull()
 });

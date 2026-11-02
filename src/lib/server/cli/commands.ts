@@ -6,7 +6,14 @@ import { createUser, findUserByUsername } from '../auth/accounts';
 import { decrypt, encrypt, keyring, keyVersion, singleKeyring } from '../crypto';
 import { contexts } from '../crypto-contexts';
 import type { DB } from '../db';
-import { authChallenges, plexHomeTokens, plexLink, totpAuthenticators } from '../db/schema';
+import {
+	appSettings,
+	authChallenges,
+	plexHomeTokens,
+	plexLink,
+	totpAuthenticators
+} from '../db/schema';
+import { TMDB_KEY_SETTING } from '../imdb/tmdb';
 
 export class CliError extends Error {}
 
@@ -69,6 +76,8 @@ export function rotateKey(db: DB, oldKey: Buffer, newKey: Buffer, out: Output) {
 		.all();
 	const link = db.select().from(plexLink).get();
 	const homes = db.select().from(plexHomeTokens).all();
+	const tmdb = db.select().from(appSettings).where(eq(appSettings.key, TMDB_KEY_SETTING)).get();
+	collect(tmdb?.value ?? null);
 	totps.forEach((t) => collect(t.secretEnc));
 	enrollments.forEach((c) => collect(c.value));
 	collect(link?.ownerTokenEnc ?? null);
@@ -113,6 +122,13 @@ export function rotateKey(db: DB, oldKey: Buffer, newKey: Buffer, out: Output) {
 					.where(isNotNull(plexLink.id))
 					.run();
 				count += 2;
+			}
+			if (tmdb) {
+				tx.update(appSettings)
+					.set({ value: reencrypt(tmdb.value, contexts.tmdbKey()) })
+					.where(eq(appSettings.key, TMDB_KEY_SETTING))
+					.run();
+				count++;
 			}
 			for (const h of homes) {
 				tx.update(plexHomeTokens)

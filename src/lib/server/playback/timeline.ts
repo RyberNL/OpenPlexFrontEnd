@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { MediaItem } from '#lib/plex-types.js';
-import type { DB } from '../db';
+import { db, type DB } from '../db';
+import { recordProgress } from '../iptv/progress';
 import { users } from '../db/schema';
 import { eq } from 'drizzle-orm';
 import { plexId } from '../plex/http';
@@ -34,6 +35,17 @@ export async function reportTimeline(
 	report: TimelineReport
 ) {
 	recordReport(playback, report.state, report.time);
+	// IPTV titles aren't Plex items: their progress is kept by the app (catch-up recordings keep none).
+	if (playback.iptv) {
+		const { finished } = recordProgress(db(), playback.userId, playback.iptv.itemId, {
+			time: report.time,
+			duration: report.duration ?? playback.duration,
+			watchedAt: playback.watchedAt,
+			finished: !!playback.scrobbled
+		});
+		playback.scrobbled = finished;
+		return;
+	}
 	if (playback.live) playback.live.reportedAt = Date.now();
 	await plex.fetch('/:/timeline', {
 		identity: playback.device,
@@ -58,7 +70,7 @@ export async function reportTimeline(
 
 /** Stops the PMS transcode of an HLS playback (no-op for direct play). */
 export async function stopTranscode(plex: PlexSession, playback: PlaybackSession) {
-	if (playback.method === 'directplay') return;
+	if (playback.method === 'directplay' || playback.iptv) return;
 	await plex.fetch(`${TRANSCODE_BASE}stop`, {
 		identity: playback.device,
 		query: { session: playback.plexSession }
@@ -92,13 +104,17 @@ export async function keepLiveAlive(
 	await reportTimeline(plex, playback, { state: 'playing', time: playback.lastTime ?? 0 });
 }
 
-/** Ends a playback: final "stopped" report, transcode stop, tuner release, and forget it. */
+/**
+ * Ends a playback: final "stopped" report, transcode stop, tuner release, catch-up download
+ * deleted, and forget it.
+ */
 export async function endPlayback(plex: PlexSession, playback: PlaybackSession, time?: number) {
 	removePlayback(playback.id);
 	await Promise.allSettled([
 		reportTimeline(plex, playback, { state: 'stopped', time: time ?? playback.lastTime ?? 0 }),
 		stopTranscode(plex, playback),
-		releaseTuner(plex, playback)
+		releaseTuner(plex, playback),
+		playback.iptv?.job.discard()
 	]);
 }
 

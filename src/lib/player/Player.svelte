@@ -112,7 +112,10 @@
 	const duration = $derived(
 		info
 			? Math.max(
-					streamDuration ? info.streamOffset + streamDuration * 1000 : 0,
+					// A stream still being written (IPTV titles) has no finite duration yet.
+					Number.isFinite(streamDuration) && streamDuration
+						? info.streamOffset + streamDuration * 1000
+						: 0,
 					info.kind === 'hls' ? (info.item.duration ?? 0) : 0
 				)
 			: 0
@@ -368,7 +371,13 @@
 		void promptNext().finally(() => report('stopped'));
 	});
 
-	/** Seeks to an item time (ms), restarting the stream when it lies before the stream start. */
+	/** Seconds past the end of a growing stream that are worth waiting for instead of restarting. */
+	const SEEK_AHEAD_SLACK = 30;
+
+	/**
+	 * Seeks to an item time (ms), restarting the stream when it lies before the stream start (or
+	 * well past what a growing stream has so far).
+	 */
 	function seekTo(target: number) {
 		if (!info) return;
 		const clamped = Math.max(0, Math.min(target, duration || target));
@@ -379,6 +388,14 @@
 		}
 		if (!video) return;
 		if (info.kind === 'hls' && clamped < info.streamOffset) {
+			void start({ offset: clamped });
+			return;
+		}
+		// Past what a stream still being written has so far (IPTV titles): start it there. Plex's
+		// playlists cover the whole item, so this never applies to them.
+		const seekable = video.seekable;
+		const end = seekable.length ? seekable.end(seekable.length - 1) : Infinity;
+		if (info.kind === 'hls' && (clamped - info.streamOffset) / 1000 > end + SEEK_AHEAD_SLACK) {
 			void start({ offset: clamped });
 			return;
 		}

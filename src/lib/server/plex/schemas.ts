@@ -155,6 +155,8 @@ export const metadataSchema = z.looseObject({
 	Role: z.array(tagSchema).optional(),
 	Country: z.array(tagSchema).optional(),
 	Rating: z.array(ratingSchema).optional(),
+	/** External ids (imdb://tt…, tmdb://…), with includeGuids=1. */
+	Guid: z.array(z.looseObject({ id: z.string() })).optional(),
 	Media: z.array(mediaSchema).optional(),
 	Marker: z.array(markerSchema).optional(),
 	Chapter: z.array(chapterSchema).optional(),
