@@ -5,6 +5,7 @@ import type { XtreamAccount } from '../catchup/threadfin';
 import { api } from '../catchup/xtream';
 import type { DB } from '../db';
 import { appSettings } from '../db/schema';
+import { cached, refresh } from './cache';
 
 /** The provider's two on-demand catalogues. */
 export type VodKind = 'movie' | 'series';
@@ -46,15 +47,38 @@ const categoriesSchema = z.array(
 	z.looseObject({ category_id: z.coerce.string(), category_name: z.coerce.string() })
 );
 
-/** The provider's categories of one catalogue, as it names them (e.g. "NL ▎NETFLIX"). */
-export async function providerCategories(account: XtreamAccount, kind: VodKind) {
+export const categoriesKey = (kind: VodKind) => `categories:${kind}`;
+
+/** The provider's categories of one catalogue, fetched from the provider. */
+export function fetchCategories(account: XtreamAccount, kind: VodKind) {
 	const action = kind === 'movie' ? 'get_vod_categories' : 'get_series_categories';
-	const parsed = categoriesSchema.safeParse(await api(account, { action }));
+	return api(account, { action });
+}
+
+function toCategories(value: unknown): Category[] {
+	const parsed = categoriesSchema.safeParse(value);
 	if (!parsed.success) return [];
-	return parsed.data.map((c): Category => ({
-		id: c.category_id,
-		name: decodeEntities(c.category_name)
-	}));
+	return parsed.data.map((c) => ({ id: c.category_id, name: decodeEntities(c.category_name) }));
+}
+
+/** Only a non-empty category list is worth keeping. */
+export const isCategoryList = (value: unknown) => toCategories(value).length > 0;
+
+/**
+ * The provider's categories of one catalogue, as it names them (e.g. "NL ▎NETFLIX"): cached, so
+ * library pages don't ask the provider each time. `fresh` asks the provider (the admin page).
+ */
+export async function cachedCategories(
+	db: DB,
+	account: XtreamAccount,
+	kind: VodKind,
+	fresh = false
+): Promise<Category[]> {
+	const fetch = () => fetchCategories(account, kind);
+	const entry = fresh
+		? await refresh(db, categoriesKey(kind), fetch, isCategoryList)
+		: await cached(db, categoriesKey(kind), fetch, { usable: isCategoryList });
+	return toCategories(entry.value);
 }
 
 const ENTITIES: Record<string, string> = {

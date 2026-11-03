@@ -1,5 +1,5 @@
 import { resolve } from '$app/paths';
-import type { MediaItem } from './plex-types';
+import type { MediaItem, MediaVersion } from './plex-types';
 
 /** App URL of an item's page. */
 export function itemHref(item: Pick<MediaItem, 'id' | 'type'>) {
@@ -42,6 +42,30 @@ export function formatDuration(ms: number | undefined) {
 	const minutes = Math.round(ms / 60_000);
 	const hours = Math.floor(minutes / 60);
 	return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'long',
+	year: 'numeric',
+	timeZone: 'UTC'
+});
+
+/** "14 September 2006" for "2006-09-14"; the text as it is when it isn't such a date. */
+export function formatDate(date: string | undefined) {
+	if (!date) return '';
+	const match = /^(\d{4})-(\d\d)-(\d\d)/.exec(date);
+	if (!match) return date;
+	const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+	return Number.isFinite(time) ? DATE_FORMAT.format(time) : date;
+}
+
+/** The languages of a version's audio or subtitle tracks, as their names ("English · AC3"). */
+export function trackNames(version: MediaVersion | null | undefined, type: 'audio' | 'subtitle') {
+	const names = (version?.parts[0]?.streams ?? [])
+		.filter((s) => s.type === type)
+		.map((s) => s.displayTitle ?? s.language ?? 'Unknown');
+	return [...new Set(names)];
 }
 
 /** "42:00", "1:05:09" */

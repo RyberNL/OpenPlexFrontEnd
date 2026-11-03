@@ -695,10 +695,29 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 		if (route === '/search/tv') {
 			return send(res, 200, { results: query === 'parels & zwijnen' ? [{ id: 7001 }] : [] });
 		}
-		if (route === '/movie/9002') return send(res, 200, { id: 9002, imdb_id: 'tt0389557' });
-		if (route === '/movie/9001') return send(res, 200, { id: 9001, imdb_id: 'tt0273517' });
-		if (route === '/tv/7001/external_ids')
-			return send(res, 200, { id: 7001, imdb_id: 'tt9900001' });
+		const credits = {
+			cast: [
+				{ id: 1, name: 'Carice van Houten', character: 'Rachel Stein', profile_path: '/c.jpg' },
+				{ id: 2, name: 'Sebastian Koch', character: 'Ludwig Müntze', profile_path: null }
+			],
+			crew: [{ id: 3, name: 'Paul Verhoeven', job: 'Director', profile_path: null }]
+		};
+		if (route === '/movie/9002')
+			return send(res, 200, {
+				id: 9002,
+				imdb_id: 'tt0389557',
+				release_date: '2006-09-14',
+				tagline: 'Oorlog kent geen helden',
+				credits
+			});
+		if (route === '/movie/9001')
+			return send(res, 200, { id: 9001, imdb_id: 'tt0273517', release_date: '2002-11-07' });
+		if (route === '/tv/7001')
+			return send(res, 200, {
+				id: 7001,
+				first_air_date: '2022-01-10',
+				external_ids: { imdb_id: 'tt9900001' }
+			});
 		return send(res, 404, { status_message: 'Not found' });
 	}
 
@@ -707,7 +726,8 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 	const VOD_CATEGORIES = [
 		{ category_id: '10', category_name: 'NL ▎NETFLIX', parent_id: 0 },
 		{ category_id: '11', category_name: 'NL ▎VIDEOLAND', parent_id: 0 },
-		{ category_id: '20', category_name: 'EN ▎HBO', parent_id: 0 }
+		{ category_id: '20', category_name: 'EN ▎HBO', parent_id: 0 },
+		{ category_id: '21', category_name: 'EN ▎4K MOVIES', parent_id: 0 }
 	];
 	const movie = (id: number, name: string, category: string, ext: string, added: number) => ({
 		num: id,
@@ -725,7 +745,11 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 		movie(5002, 'NL ▎ Zwartboek', '10', 'mp4', 1_700_100_000),
 		movie(5002, 'NL ▎ Zwartboek', '11', 'mp4', 1_700_100_000),
 		movie(5003, 'NL ▎ Soldaat van Oranje - 1977', '11', 'mkv', 1_700_200_000),
-		movie(5004, 'EN ▎ Heat', '20', 'mkv', 1_700_300_000)
+		movie(5004, 'EN ▎ Heat', '20', 'mkv', 1_700_300_000),
+		// Also in the Plex library (as 2 Fast 2 Furious, 2003).
+		movie(5005, 'EN ▎ 2 Fast 2 Furious (2003)', '20', 'mkv', 1_700_400_000),
+		// The same film again, in another category: the copies are told apart by their labels.
+		movie(5006, 'EN ▎ 2 Fast 2 Furious (2003)', '21', 'mkv', 1_700_500_000)
 	];
 	const SERIES_CATEGORIES = [
 		{ category_id: '30', category_name: 'NL ▎NPO +', parent_id: 0 },

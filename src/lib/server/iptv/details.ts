@@ -4,10 +4,12 @@ import type { XtreamAccount } from '../catchup/threadfin';
 import { api } from '../catchup/xtream';
 import type { DB } from '../db';
 import { imageUrl, presentItem } from '../plex/images';
-import { baseItem, catalogTitle } from './catalog';
+import { cached } from './cache';
+import { baseItem, catalogTitle, variantLabel, type CatalogTitle } from './catalog';
 import { withImdbRatings } from '../imdb/ratings';
+import { withTmdbDetails } from './tmdb-details';
 import { inProgress, withEpisodeCounts, withProgress } from './progress';
-import { cleanTitle, decodeEntities, providerAccount } from './provider';
+import { cachedCategories, cleanTitle, decodeEntities, providerAccount } from './provider';
 
 const text = z
 	.union([z.string(), z.number()])
@@ -42,7 +44,11 @@ const infoSchema = z.looseObject({
 	cover_big: image,
 	cover: image,
 	backdrop_path: image,
-	duration_secs: seconds
+	duration_secs: seconds,
+	tmdb_id: z
+		.union([z.string(), z.number()])
+		.nullish()
+		.transform((v) => (Number(v) > 0 ? Number(v) : undefined))
 });
 
 const vodInfoSchema = z.object({
@@ -105,9 +111,14 @@ const yearOf = (date?: string) => {
 export async function movieDetails(db: DB, account: XtreamAccount, id: string) {
 	const title = await catalogTitle(db, id);
 	if (!title) return null;
-	const raw = vodInfoSchema.safeParse(
-		await api(account, { action: 'get_vod_info', vod_id: id.slice('iptv-m'.length) })
+	const streamId = id.slice('iptv-m'.length);
+	const entry = await cached(
+		db,
+		`vod:${streamId}`,
+		() => api(account, { action: 'get_vod_info', vod_id: streamId }),
+		{ maxAge: MOVIE_MAX_AGE, usable: (v) => vodInfoSchema.safeParse(v).success }
 	);
+	const raw = vodInfoSchema.safeParse(entry.value);
 	const info = infoOf(raw.success ? raw.data.info : undefined);
 	const release = info.releasedate ?? info.releaseDate;
 	// The listed item's images are relay URLs already; only the backdrop is new.
@@ -124,6 +135,7 @@ export async function movieDetails(db: DB, account: XtreamAccount, id: string) {
 	};
 	return {
 		item,
+		tmdbId: info.tmdb_id,
 		extension:
 			(raw.success ? raw.data.movie_data?.container_extension : undefined) ?? title.extension
 	};
@@ -136,34 +148,44 @@ export type SeriesDetails = {
 	episodes: (MediaItem & { extension?: string })[];
 };
 
-const SERIES_TTL = 3600_000;
-const seriesCache = new Map<string, { at: number; details: Promise<SeriesDetails | null> }>();
+/** Details of a title are refreshed (in the background) when older than this when viewed. */
+const MOVIE_MAX_AGE = 7 * 24 * 3600_000;
+/** Series get new episodes: refreshed sooner. */
+const SERIES_MAX_AGE = 12 * 3600_000;
 
-export function clearSeriesCache() {
-	seriesCache.clear();
-}
+/** Series details built from cache entries, until the entry (or the listing) changes. */
+const seriesMemo = new Map<
+	string,
+	{ fetchedAt: number; listed: CatalogTitle; details: SeriesDetails }
+>();
 
-/** A series' details, seasons and episodes (cached for an hour). */
-export function seriesDetails(db: DB, account: XtreamAccount, seriesId: string) {
-	const hit = seriesCache.get(seriesId);
-	if (hit && Date.now() - hit.at < SERIES_TTL) return hit.details;
-	const details = loadSeries(db, account, seriesId);
-	seriesCache.set(seriesId, { at: Date.now(), details });
-	details.catch(() => seriesCache.delete(seriesId));
-	if (seriesCache.size > 200) seriesCache.delete(seriesCache.keys().next().value!);
-	return details;
-}
-
-async function loadSeries(
+/**
+ * A series' details, seasons and episodes: from the cache (the provider is asked only the first
+ * time, and in the background when the copy is half a day old).
+ */
+export async function seriesDetails(
 	db: DB,
 	account: XtreamAccount,
 	seriesId: string
 ): Promise<SeriesDetails | null> {
 	const listed = await catalogTitle(db, `iptv-s${seriesId}`);
 	if (!listed) return null;
-	const raw = seriesInfoSchema.safeParse(
-		await api(account, { action: 'get_series_info', series_id: seriesId })
+	const entry = await cached(
+		db,
+		`series:${seriesId}`,
+		() => api(account, { action: 'get_series_info', series_id: seriesId }),
+		{ maxAge: SERIES_MAX_AGE, usable: (v) => seriesInfoSchema.safeParse(v).success }
 	);
+	const hit = seriesMemo.get(seriesId);
+	if (hit && hit.fetchedAt === entry.fetchedAt && hit.listed === listed) return hit.details;
+	const details = buildSeries(listed, entry.value, seriesId);
+	seriesMemo.set(seriesId, { fetchedAt: entry.fetchedAt, listed, details });
+	if (seriesMemo.size > 500) seriesMemo.delete(seriesMemo.keys().next().value!);
+	return details;
+}
+
+function buildSeries(listed: CatalogTitle, value: unknown, seriesId: string): SeriesDetails {
+	const raw = seriesInfoSchema.safeParse(value);
 	const data = raw.success ? raw.data : {};
 	const info = infoOf(data.info);
 	const showId = listed.item.id;
@@ -305,15 +327,20 @@ export async function iptvItemPage(db: DB, userId: string, id: string) {
 	const parsed = parseIptvId(id);
 	if (!account || !parsed) return null;
 	if (parsed.kind === 'movie') {
-		const item = await iptvItemDetails(db, id);
-		return (
-			item && {
-				item: withImdbRatings(withProgress(db, userId, [item]))[0],
-				seasons: [],
-				episodes: [],
-				next: null
-			}
+		const movie = await movieDetails(db, account, id);
+		if (!movie) return null;
+		const item = await withTmdbDetails(
+			db,
+			{ ...movie.item, variant: await whereListed(db, id) },
+			'movie',
+			movie.tmdbId
 		);
+		return {
+			item: withImdbRatings(withProgress(db, userId, [item]))[0],
+			seasons: [],
+			episodes: [],
+			next: null
+		};
 	}
 	const series = await seriesDetails(db, account, parsed.seriesId);
 	if (!series) return null;
@@ -339,12 +366,27 @@ export async function iptvItemPage(db: DB, userId: string, id: string) {
 		episodes.find((e) => e.viewOffset) ??
 		episodes.slice(lastWatched + 1).find((e) => !e.watched) ??
 		null;
+	const show = await withTmdbDetails(
+		db,
+		{ ...series.show, variant: await whereListed(db, series.show.id) },
+		'tv'
+	);
 	return {
-		item: withImdbRatings([withEpisodeCounts(db, userId, series.show, episodes)])[0],
+		item: withImdbRatings([withEpisodeCounts(db, userId, show, episodes)])[0],
 		seasons: series.seasons.map((s) => withEpisodeCounts(db, userId, s, ofSeason(s.index))),
 		episodes: [],
 		next
 	};
+}
+
+/** The categories (by name) a movie or show is listed in, for its details page. */
+async function whereListed(db: DB, id: string) {
+	const account = providerAccount();
+	const title = await catalogTitle(db, id);
+	if (!account || !title) return undefined;
+	const kind = id.startsWith('iptv-m') ? 'movie' : 'series';
+	const categories = await cachedCategories(db, account, kind).catch(() => []);
+	return variantLabel(db, title, new Map(categories.map((c) => [c.id, c.name])), true);
 }
 
 /** The playable titles an item stands for: itself, or a season's or show's episodes. */

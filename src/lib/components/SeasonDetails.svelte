@@ -2,13 +2,19 @@
 	import { resolve } from '$app/paths';
 	import { formatDuration, itemHref, progress, watchHref } from '#lib/media.js';
 	import type { MediaItem } from '#lib/plex-types.js';
+	import BackButton from './BackButton.svelte';
 	import Icon from './Icon.svelte';
 	import WatchedToggle from './WatchedToggle.svelte';
 
 	let { season, episodes }: { season: MediaItem; episodes: MediaItem[] } = $props();
 </script>
 
-<div class="px-4 py-6 md:px-8">
+<div class="relative px-4 pt-16 pb-6 md:px-8">
+	<BackButton
+		fallback={season.parentId
+			? resolve('/(app)/item/[id]', { id: season.parentId })
+			: resolve('/(app)')}
+	/>
 	{#if season.parentId}
 		<a
 			href={resolve('/(app)/item/[id]', { id: season.parentId })}

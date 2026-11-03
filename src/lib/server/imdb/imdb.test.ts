@@ -7,6 +7,8 @@ import { compareImdb, lettersInOrder, parseLibraryQuery } from '../plex/api';
 import { testDb } from '../test-utils';
 import { ratingsOf, ratingsSyncedAt, syncImdbRatings, withImdbRatings } from './ratings';
 import { findImdb, type TmdbGet } from './tmdb';
+import { qualityOf } from '../iptv/media';
+import { fromTmdb } from '../iptv/tmdb-details';
 
 const item = (fields: Partial<MediaItem> & { id: string }): MediaItem => ({
 	type: 'movie',
@@ -83,6 +85,22 @@ describe('IMDb ratings', () => {
 		expect(unknown.ratings).toEqual([]);
 	});
 
+	it('come with TMDB release dates for IPTV items, and a year where the name has none', () => {
+		const db = testDb();
+		db.insert(iptvImdb)
+			.values([
+				{ itemId: 'iptv-m1', imdbId: null, checkedAt: 1, releaseDate: '2003-06-06', datedAt: 1 },
+				{ itemId: 'iptv-m2', imdbId: null, checkedAt: 1, releaseDate: '1999-01-01', datedAt: 1 }
+			])
+			.run();
+		const [dated, named] = withImdbRatings(
+			[item({ id: 'iptv-m1' }), item({ id: 'iptv-m2', year: 2000 })],
+			db
+		);
+		expect(dated).toMatchObject({ releaseDate: '2003-06-06', year: 2003 });
+		expect(named).toMatchObject({ releaseDate: '1999-01-01', year: 2000 });
+	});
+
 	it('are left out without a database (unit tests, before start)', () => {
 		const items = [item({ id: '1', imdbId: 'tt0111161' })];
 		expect(withImdbRatings(items)).toBe(items);
@@ -106,11 +124,12 @@ describe('findImdb', () => {
 	it('searches a movie by title and year, then reads its IMDb id', async () => {
 		const { get, calls } = fakeTmdb({
 			'/search/movie?query=Zwartboek&year=2006&include_adult=false': { results: [{ id: 9 }] },
-			'/movie/9': { imdb_id: 'tt0389557' }
+			'/movie/9': { imdb_id: 'tt0389557', release_date: '2006-09-14' }
 		});
 		expect(await findImdb(get, 'movie', { name: 'Zwartboek', year: 2006 })).toEqual({
 			tmdbId: 9,
-			imdbId: 'tt0389557'
+			imdbId: 'tt0389557',
+			releaseDate: '2006-09-14'
 		});
 		expect(calls).toHaveLength(2);
 	});
@@ -119,28 +138,37 @@ describe('findImdb', () => {
 		const { get, calls } = fakeTmdb({
 			'/search/tv?query=Parels&first_air_date_year=2022&include_adult=false': { results: [] },
 			'/search/tv?query=Parels&include_adult=false': { results: [{ id: 7 }] },
-			'/tv/7/external_ids': { imdb_id: 'tt9900001' },
-			'/movie/5': { imdb_id: 'tt0000005' }
+			'/tv/7?append_to_response=external_ids': {
+				first_air_date: '2022-03-01',
+				external_ids: { imdb_id: 'tt9900001' }
+			},
+			'/movie/5': { imdb_id: 'tt0000005', release_date: '' }
 		});
 		expect(await findImdb(get, 'tv', { name: 'Parels', year: 2022 })).toEqual({
 			tmdbId: 7,
-			imdbId: 'tt9900001'
+			imdbId: 'tt9900001',
+			releaseDate: '2022-03-01'
 		});
 		expect(await findImdb(get, 'movie', { name: 'x', tmdbId: 5 })).toEqual({
 			tmdbId: 5,
-			imdbId: 'tt0000005'
+			imdbId: 'tt0000005',
+			releaseDate: null
 		});
 		expect(calls).toHaveLength(4);
 	});
 
-	it('finds nothing without a match or without an IMDb id', async () => {
+	it('finds nothing without a match; a match without IMDb id still has its date', async () => {
 		const { get } = fakeTmdb({
 			'/search/movie?query=None&include_adult=false': { results: [] },
 			'/search/movie?query=NoImdb&include_adult=false': { results: [{ id: 3 }] },
-			'/movie/3': { imdb_id: '' }
+			'/movie/3': { imdb_id: '', release_date: '2001-01-02' }
 		});
 		expect(await findImdb(get, 'movie', { name: 'None' })).toBeNull();
-		expect(await findImdb(get, 'movie', { name: 'NoImdb' })).toBeNull();
+		expect(await findImdb(get, 'movie', { name: 'NoImdb' })).toEqual({
+			tmdbId: 3,
+			imdbId: null,
+			releaseDate: '2001-01-02'
+		});
 	});
 });
 
@@ -176,5 +204,59 @@ describe('sorting', () => {
 			{ letter: 'A', offset: 1, count: 3 },
 			{ letter: '#', offset: 4, count: 2 }
 		]);
+	});
+});
+
+describe('IPTV title details', () => {
+	beforeAll(() => {
+		// Photos are relayed through signed image URLs.
+		process.env.PUBLIC_ORIGIN ??= 'https://plex.example.com';
+		process.env.APP_ENCRYPTION_KEY ??= Buffer.alloc(32, 6).toString('base64');
+	});
+
+	it("take TMDB's cast with roles and photos, its director, writers and studio", () => {
+		const extra = fromTmdb({
+			tagline: 'Tag',
+			release_date: '2006-09-14',
+			production_companies: [{ name: 'Fu Works' }],
+			credits: {
+				cast: [
+					{ name: 'Carice van Houten', character: 'Rachel', profile_path: '/c.jpg' },
+					{ name: 'Nobody', character: '', profile_path: '../../etc' }
+				],
+				crew: [
+					{ name: 'Paul Verhoeven', job: 'Director' },
+					{ name: 'Gerard Soeteman', job: 'Screenplay' },
+					{ name: 'Gerard Soeteman', job: 'Writer' },
+					{ name: 'Someone', job: 'Editor' }
+				]
+			}
+		})!;
+		expect(extra).toMatchObject({ tagline: 'Tag', releaseDate: '2006-09-14', studio: 'Fu Works' });
+		expect(extra.cast?.[0]).toMatchObject({ id: null, name: 'Carice van Houten', role: 'Rachel' });
+		expect(extra.cast?.[0].thumb).toMatch(/^\/img\//);
+		// An odd image path isn't relayed.
+		expect(extra.cast?.[1]).toEqual({
+			id: null,
+			name: 'Nobody',
+			role: undefined,
+			thumb: undefined
+		});
+		expect(extra.directors?.map((p) => p.name)).toEqual(['Paul Verhoeven']);
+		expect(extra.writers?.map((p) => p.name)).toEqual(['Gerard Soeteman']);
+		// A show's creators stand in for its directors.
+		expect(fromTmdb({ created_by: [{ name: 'Creator' }] })?.directors?.[0].name).toBe('Creator');
+	});
+
+	it('label quality from the probed picture', () => {
+		const probe = (height: number, codec = 'h264') => ({
+			video: { index: 0, codec, height },
+			audio: [],
+			subtitles: []
+		});
+		expect(qualityOf(probe(2160, 'hevc'))).toBe('4K HEVC');
+		expect(qualityOf(probe(1080))).toBe('1080p');
+		expect(qualityOf(probe(576))).toBe('SD');
+		expect(qualityOf(null)).toBeUndefined();
 	});
 });

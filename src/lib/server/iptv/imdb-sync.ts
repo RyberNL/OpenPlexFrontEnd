@@ -1,7 +1,7 @@
 import { count, isNotNull } from 'drizzle-orm';
 import type { DB } from '../db';
 import { iptvImdb } from '../db/schema';
-import { RATINGS_MAX_AGE, ratingsSyncedAt, syncImdbRatings } from '../imdb/ratings';
+import { imdbChanged, RATINGS_MAX_AGE, ratingsSyncedAt, syncImdbRatings } from '../imdb/ratings';
 import { findImdb, TmdbAuthError, tmdbClient, tmdbKey, type TmdbGet } from '../imdb/tmdb';
 import { catalogTitles } from './catalog';
 import { providerAccount } from './provider';
@@ -26,6 +26,8 @@ export async function matchIptvTitles(db: DB, get: TmdbGet, now = Date.now()) {
 	const due = (id: string) => {
 		const row = known.get(id);
 		if (!row) return true;
+		// Matched before release dates were kept: asked for by its TMDB id (one request).
+		if (row.tmdbId && row.datedAt === null) return true;
 		return now - row.checkedAt > (row.imdbId ? RECHECK_MATCHED : RETRY_UNMATCHED);
 	};
 	const [movies, series] = await Promise.all([
@@ -42,24 +44,29 @@ export async function matchIptvTitles(db: DB, get: TmdbGet, now = Date.now()) {
 			if (!due(item.id)) continue;
 			let found: Awaited<ReturnType<typeof findImdb>>;
 			try {
-				found = await findImdb(get, kind, { name: item.title, year: item.year });
+				const row = known.get(item.id);
+				const tmdbId = row?.datedAt === null ? (row.tmdbId ?? undefined) : undefined;
+				found = await findImdb(get, kind, { name: item.title, year: item.year, tmdbId });
 			} catch (error) {
 				if (error instanceof TmdbAuthError) throw error;
 				// A failed lookup is retried on the next run.
 				continue;
 			}
 			looked++;
-			if (found) matched++;
+			if (found?.imdbId) matched++;
 			const values = {
 				itemId: item.id,
 				imdbId: found?.imdbId ?? null,
 				tmdbId: found?.tmdbId ?? null,
-				checkedAt: Date.now()
+				checkedAt: Date.now(),
+				releaseDate: found?.releaseDate ?? null,
+				datedAt: Date.now()
 			};
 			db.insert(iptvImdb)
 				.values(values)
 				.onConflictDoUpdate({ target: iptvImdb.itemId, set: values })
 				.run();
+			if (found) imdbChanged();
 		}
 	}
 	return { looked, matched };
@@ -85,8 +92,9 @@ export function imdbJobError() {
  * The IMDb jobs: IMDb's ratings file once a day, then IPTV titles matched through TMDB (with a
  * key). One run at a time; a run asked for while one is busy is skipped.
  */
-export function runImdbJobs(db: DB) {
-	running ??= (async () => {
+export function runImdbJobs(db: DB): Promise<void> {
+	if (running) return running;
+	const run = (async () => {
 		try {
 			lastError = null;
 			if (Date.now() - ratingsSyncedAt(db) > RATINGS_MAX_AGE * 0.9) {
@@ -101,11 +109,14 @@ export function runImdbJobs(db: DB) {
 		} catch (error) {
 			lastError = error instanceof TmdbAuthError ? error.message : (error as Error).message;
 			console.warn('IMDb jobs failed:', lastError);
-		} finally {
-			running = null;
 		}
 	})();
-	return running;
+	// Cleared once this run ends, however soon (a run with nothing to do ends at once).
+	running = run;
+	void run.finally(() => {
+		if (running === run) running = null;
+	});
+	return run;
 }
 
 /** Runs the IMDb jobs soon after start and every few hours. */

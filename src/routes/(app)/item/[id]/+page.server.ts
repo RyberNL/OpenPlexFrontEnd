@@ -2,7 +2,9 @@ import { error } from '@sveltejs/kit';
 import { db } from '#lib/server/db/index.js';
 import { isIptvId } from '#lib/server/iptv/catalog.js';
 import { iptvItemPage, iptvTitlesOf } from '#lib/server/iptv/details.js';
+import { iptvMedia } from '#lib/server/iptv/play.js';
 import { setIptvWatched } from '#lib/server/iptv/progress.js';
+import type { MediaVersion } from '#lib/plex-types.js';
 import { children, itemDetails, nextEpisode, setWatched } from '#lib/server/plex/api.js';
 import { userPlex } from '#lib/server/plex/request.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -12,7 +14,13 @@ export const load: PageServerLoad = async (event) => {
 		// The IPTV provider's titles (see /library/iptv-…), with progress the app keeps.
 		const page = await iptvItemPage(db(), event.locals.user!.id, event.params.id);
 		if (!page) error(404, 'This title is not available.');
-		return page;
+		// Quality, audio and subtitles of the file follow when known (it may need probing first).
+		const playable = page.item.type === 'movie' || page.item.type === 'episode';
+		const media: Promise<MediaVersion | null> | null = playable
+			? iptvMedia(db(), page.item.id).catch(() => null)
+			: null;
+		const { item, seasons, episodes, next } = page;
+		return { item, seasons, episodes, next, media };
 	}
 	const plex = userPlex(event);
 	const item = await itemDetails(plex, event.params.id);
@@ -23,12 +31,24 @@ export const load: PageServerLoad = async (event) => {
 			children(plex, item.id),
 			nextEpisode(plex, item.id)
 		]);
-		return { item, seasons, next, episodes: [] };
+		return { item, seasons, next, episodes: [], media: null };
 	}
 	if (item.type === 'season') {
-		return { item, episodes: await children(plex, item.id), seasons: [], next: null };
+		return {
+			item,
+			episodes: await children(plex, item.id),
+			seasons: [],
+			next: null,
+			media: null
+		};
 	}
-	return { item, seasons: [], episodes: [], next: null };
+	return {
+		item,
+		seasons: [],
+		episodes: [],
+		next: null,
+		media: null
+	};
 };
 
 export const actions: Actions = {

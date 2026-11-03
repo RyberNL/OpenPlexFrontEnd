@@ -4,7 +4,7 @@ import { E2E_DATA_DIR } from '../playwright.config';
 import { expect, test } from './support/test';
 import { signInAs } from './support/auth';
 import { e2eDb, mapToPlexOwner, seedUser } from './support/db';
-import { fakePms, fakeVodFiles as vodFiles } from './support/fake-pms';
+import { fakePms, fakePmsRequests, fakeVodFiles as vodFiles } from './support/fake-pms';
 import { startPlayback } from './support/playback';
 import { waitUntilPlaying } from './support/player';
 
@@ -61,7 +61,7 @@ test('an admin picks provider categories, which become the IPTV libraries', asyn
 	const series = page.getByRole('group', { name: /Series/ });
 	await series.locator('summary', { hasText: /^NL/ }).click();
 	await series.getByLabel('NL ▎NPO +').check();
-	await page.getByRole('button', { name: 'Save' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 
 	await page.goto('/');
@@ -137,6 +137,14 @@ test('the server copies H.264 and converts older video, and says why', async ({ 
 	expect(copied.status).toBe(200);
 	expect(copied.body).toMatchObject({ method: 'directstream', kind: 'hls', streamOffset: 0 });
 	expect(copied.body.subtitle).toMatchObject({ codec: 'vtt' });
+
+	// Copied from 0:11, the picture starts at the keyframe before it (0:10.023): the player is told,
+	// so its clock and the subtitles match the picture, and it skips ahead to 0:11 itself.
+	const resumed = await startPlayback(request, 'iptv-m5001', { offset: 11_000 });
+	expect(resumed.status).toBe(200);
+	expect(resumed.body).toMatchObject({ method: 'directstream', startAt: 11_000 });
+	expect(resumed.body.streamOffset).toBeGreaterThan(9_900);
+	expect(resumed.body.streamOffset).toBeLessThan(10_200);
 
 	// Starting another title on the same browser gives the provider connection to it.
 	const converted = await startPlayback(request, 'iptv-m5004', { offset: 5000 });
@@ -224,7 +232,10 @@ test('a provider title resumes where it was left, and shows under Continue Watch
 	await expect(page.getByRole('region', { name: 'Continue Watching' })).toContainText('Zwartboek');
 
 	const resumed = await startPlayback(page.request, 'iptv-m5002', { from: 'resume' });
-	expect(resumed.body).toMatchObject({ startAt: 12_000, streamOffset: 12_000 });
+	// The stream starts at the keyframe before 0:12 (0:10.023); the player skips ahead to 0:12.
+	expect(resumed.body).toMatchObject({ startAt: 12_000 });
+	expect(resumed.body.streamOffset).toBeGreaterThan(9_900);
+	expect(resumed.body.streamOffset).toBeLessThanOrEqual(12_000);
 	expect(resumed.body.item.viewOffset).toBe(12_000);
 
 	// Near the end, it counts as watched: no position to resume, and gone from Unwatched.
@@ -248,4 +259,73 @@ test('a season can be marked watched, and the show offers the next episode', asy
 	await expect(page.getByRole('link', { name: /Play|S2/ }).first()).toBeVisible();
 	await expect(page.getByText('Parels & zwijnen - S02E01')).toBeVisible();
 	await expect(page.getByText('1 unwatched')).toBeVisible();
+});
+
+test('a title from both Plex and the IPTV provider says where each comes from', async ({
+	page
+}) => {
+	offerCategories({ movie: ['20'], series: [] });
+	await page.goto('/search?q=fast');
+	const movies = page.getByRole('region', { name: 'Movies' });
+	const plex = movies.getByTestId('poster-card').filter({ hasText: '2 Fast 2 Furious' });
+	await expect(plex).toHaveCount(2);
+	await expect(plex.getByTestId('source-label')).toHaveText(['Plex', 'IPTV']);
+	await expect(plex.nth(1)).toHaveAttribute('href', '/item/iptv-m5005');
+	// A title from one source only has no label.
+	await page.goto('/search?q=heat');
+	await expect(
+		page.getByRole('region', { name: 'Movies' }).getByTestId('source-label')
+	).toHaveCount(0);
+});
+
+test('IPTV pages seen before are served without asking the provider again', async ({ page }) => {
+	const providerCalls = async () =>
+		(await fakePmsRequests()).filter((r) => r.path === '/player_api.php').length;
+	const visit = async () => {
+		await page.goto('/library/iptv-movies');
+		await expect(page.getByText('De Tweeling')).toBeVisible();
+		await page.goto('/item/iptv-m5002');
+		await expect(page.getByRole('heading', { name: 'Zwartboek' })).toBeVisible();
+		await page.goto('/item/iptv-s6001-1');
+		await expect(page.getByText('Parels & zwijnen - S01E02')).toBeVisible();
+	};
+	await visit();
+	const before = await providerCalls();
+	await visit();
+	expect(await providerCalls()).toBe(before);
+});
+
+test('a provider movie page has a way back, its date, cast, category and file details', async ({
+	page
+}) => {
+	offerCategories(NL);
+	await page.goto('/library/iptv-movies');
+	await page.getByText('Zwartboek').click();
+	await expect(page).toHaveURL('/item/iptv-m5002');
+	const about = page.getByRole('definition');
+	await expect(page.getByText('14 September 2006')).toBeVisible();
+	await expect(about.filter({ hasText: 'NL ▎NETFLIX, NL ▎VIDEOLAND' })).toBeVisible();
+	// The file is probed while the page shows (the provider connection is free): its subtitles.
+	await expect(page.getByTestId('subtitle-list')).toHaveText('Dutch', { timeout: 15_000 });
+	await expect(page.getByRole('list', { name: 'Media details' })).toContainText('H.264');
+	await expect(page.getByRole('list', { name: 'Cast' })).toContainText('Carice van Houten');
+	await page.getByRole('button', { name: 'Back' }).click();
+	await expect(page).toHaveURL('/library/iptv-movies');
+});
+
+test('copies of the same film are labelled with their category and quality', async ({ page }) => {
+	offerCategories({ movie: ['20', '21'], series: [] });
+	await page.goto('/library/iptv-movies');
+	const copies = page.getByTestId('poster-card').filter({ hasText: '2 Fast 2 Furious' });
+	await expect(copies).toHaveCount(2);
+	await expect(copies.getByTestId('source-label')).toHaveText(['EN ▎HBO', 'EN ▎4K MOVIES']);
+	// Once a copy's file has been looked at, its label says its quality too.
+	await page.goto('/item/iptv-m5006');
+	await expect(page.getByTestId('subtitle-list')).toHaveText('Dutch', { timeout: 15_000 });
+	await page.goto('/library/iptv-movies');
+	await expect(copies.getByTestId('source-label')).toHaveText(['EN ▎HBO', 'EN ▎4K MOVIES · SD']);
+	// A film offered once has no label.
+	await expect(
+		page.getByTestId('poster-card').filter({ hasText: 'Heat' }).getByTestId('source-label')
+	).toHaveCount(0);
 });

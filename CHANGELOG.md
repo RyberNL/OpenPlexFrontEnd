@@ -2,6 +2,39 @@
 
 What changed in each version of OpenPlexFrontEnd. The running version is shown under **Settings → About** and at the bottom of the sidebar.
 
+## [0.8.0] - 2026-11-03
+
+### Added
+
+- Details pages have a **Back** button, and a panel with the release date, genres, director, writers, studio, and the file's video, audio languages and subtitle languages.
+- IPTV movies and series get their **release dates, cast (with photos and roles), director, writers, studio and tagline from TMDB** (with a TMDB key). The release date also sorts the IPTV libraries (**Release date**) and fills in the year where the provider's name has none. Titles matched before are given their dates in the background.
+- An IPTV title's page shows its category, and its quality, audio and subtitle tracks. The file is read when the page is opened while the provider connection is free, and what was found is kept, so playing it later also starts sooner.
+- When the IPTV provider offers the **same film more than once**, each copy is labelled with its category (for example _NL ▎HBO MAX_), and with its quality (_1080p_, _4K HEVC_) once its file has been read. Each night after the catalogue refresh, the app reads the files of such films while nobody is watching, until 07:00.
+
+### Fixed
+
+- Subtitles of IPTV movies and episodes could appear seconds too early (or seem not to appear at all) after resuming, seeking or turning subtitles on. A copied picture can only start at a keyframe, often several seconds before the point asked for; the player now knows where the picture really starts, so subtitles (and the position shown) match it, and it still starts at the right moment.
+
+## [0.7.1] - 2026-11-03
+
+### Fixed
+
+- Loading many IPTV categories at once (after a restart) could make the provider turn requests away, leaving the IPTV libraries empty. The app now asks the provider at most two things at a time and tries again after a pause when it is turned away.
+
+## [0.7.0] - 2026-11-03
+
+### Changed
+
+- IPTV Films and IPTV Series open much faster: the provider's lists, categories and title details are kept on the server and refreshed every night (around 04:00), instead of being asked from the provider on each visit. Details of a title are refreshed in the background when they are a week old (series: half a day, for new episodes).
+
+### Added
+
+- When the same title comes from both Plex and the IPTV provider (in search, or under Continue Watching), each shows a small **Plex** or **IPTV** label.
+
+### Fixed
+
+- The IMDb jobs could stop running after a run that had nothing to do, until the app restarted (for example, saving a TMDB key then matched nothing).
+
 ## [0.6.0] - 2026-11-02
 
 ### Added

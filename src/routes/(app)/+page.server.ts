@@ -1,3 +1,4 @@
+import { labelSources } from '#lib/sources.js';
 import { db } from '#lib/server/db/index.js';
 import { iptvContinueWatching } from '#lib/server/iptv/details.js';
 import { discover } from '#lib/server/plex/api.js';
@@ -14,7 +15,7 @@ export const load: PageServerLoad = async (event) => {
 	]);
 	if (!iptv.length) return { discover: plex };
 	// IPTV titles in progress join Plex's, the most recently watched first.
-	const items = [...(plex.continueWatching?.items ?? []), ...iptv].sort(
+	const items = labelSources([...(plex.continueWatching?.items ?? []), ...iptv]).sort(
 		(a, b) => (b.lastViewedAt ?? 0) - (a.lastViewedAt ?? 0)
 	);
 	return {

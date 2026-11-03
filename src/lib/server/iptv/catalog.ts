@@ -5,13 +5,16 @@ import { api } from '../catchup/xtream';
 import type { DB } from '../db';
 import { presentItem } from '../plex/images';
 import { LIBRARY_SORTS, type LibraryFilters, type LibrarySort, type SortDir } from '../plex/api';
-import { withImdbRatings } from '../imdb/ratings';
+import { imdbVersion, withImdbRatings } from '../imdb/ratings';
+import { titleKey } from '#lib/sources.js';
+import { cached, cacheVersion } from './cache';
+import { qualityOf, storedProbe } from './media';
 import { watchedIds, withProgress } from './progress';
 import {
 	cleanTitle,
 	decodeEntities,
+	cachedCategories,
 	providerAccount,
-	providerCategories,
 	selectedCategories,
 	type Category,
 	type VodKind
@@ -170,64 +173,89 @@ export function toShow(raw: unknown, category: string): CatalogTitle | null {
 	};
 }
 
-/** Catalogue listings change daily at most; one is reused for this long. */
-const CACHE_TTL = 6 * 3600_000;
-const cache = new Map<string, { at: number; titles: Promise<CatalogTitle[]> }>();
+/** Cache key of a category's listing (see cache.ts). */
+export const listKey = (kind: VodKind, category: string) => `list:${kind}:${category}`;
 
-export function clearIptvCache() {
-	cache.clear();
-}
-
-async function fetchCategory(account: XtreamAccount, kind: VodKind, category: string) {
+/** A category's listing, fetched from the provider. */
+export function fetchListing(account: XtreamAccount, kind: VodKind, category: string) {
 	const action = kind === 'movie' ? 'get_vod_streams' : 'get_series';
-	const list = await api(account, { action, category_id: category }, 120_000);
-	if (!Array.isArray(list)) return [];
-	const convert = kind === 'movie' ? toMovie : toShow;
-	return list.map((raw) => convert(raw, category)).filter((t): t is CatalogTitle => t !== null);
+	return api(account, { action, category_id: category }, 120_000);
 }
 
-/** One category's titles: cached, and on a failed refresh the previous listing stays. */
-function categoryTitles(account: XtreamAccount, kind: VodKind, category: string) {
-	const key = `${account.base}|${kind}|${category}`;
-	const hit = cache.get(key);
-	const now = Date.now();
-	if (hit && now - hit.at < CACHE_TTL) return hit.titles;
-	const titles = fetchCategory(account, kind, category).catch((error) => {
-		if (hit) return hit.titles;
-		cache.delete(key);
-		throw error;
+/** Only lists are listings worth keeping (an error answer isn't). */
+export const isListing = (value: unknown) => Array.isArray(value);
+
+/** Listings turned into titles, per cache entry (redone only when the entry changes). */
+const converted = new Map<string, { fetchedAt: number; titles: CatalogTitle[] }>();
+
+/**
+ * One category's titles, from the cached listing (fetched from the provider only when there is
+ * none yet; the nightly refresh keeps it current).
+ */
+async function categoryTitles(db: DB, account: XtreamAccount, kind: VodKind, category: string) {
+	const key = listKey(kind, category);
+	const entry = await cached(db, key, () => fetchListing(account, kind, category), {
+		usable: isListing
 	});
-	cache.set(key, { at: now, titles });
+	const hit = converted.get(key);
+	if (hit?.fetchedAt === entry.fetchedAt) return hit.titles;
+	const convert = kind === 'movie' ? toMovie : toShow;
+	const titles = (Array.isArray(entry.value) ? entry.value : [])
+		.map((raw) => convert(raw, category))
+		.filter((t): t is CatalogTitle => t !== null);
+	converted.set(key, { fetchedAt: entry.fetchedAt, titles });
 	return titles;
 }
 
+/** The merged catalogue per kind, until the selection or a listing changes. */
+const merged = new Map<VodKind, { signature: string; titles: Promise<CatalogTitle[]> }>();
+
 /** Every title of the chosen categories of a catalogue (a title in two categories once). */
-export async function catalogTitles(db: DB, kind: VodKind): Promise<CatalogTitle[]> {
+export function catalogTitles(db: DB, kind: VodKind): Promise<CatalogTitle[]> {
 	const account = providerAccount();
-	if (!account) return [];
-	const lists = await Promise.all(
-		selectedCategories(db)[kind].map((category) =>
-			categoryTitles(account, kind, category).catch((error) => {
-				console.warn(`IPTV ${kind} category ${category} could not be loaded:`, error.message);
-				return [];
-			})
-		)
-	);
-	// A title listed in several categories once, in all of them.
-	const byId = new Map<string, CatalogTitle>();
-	for (const title of lists.flat()) {
-		const seen = byId.get(title.item.id);
-		if (seen) seen.categories = [...new Set([...seen.categories, ...title.categories])];
-		else byId.set(title.item.id, { ...title, categories: [...title.categories] });
-	}
-	return [...byId.values()];
+	if (!account) return Promise.resolve([]);
+	const categories = selectedCategories(db)[kind];
+	const signature = `${cacheVersion()}|${categories.join(',')}`;
+	const hit = merged.get(kind);
+	if (hit?.signature === signature) return hit.titles;
+	const titles = (async () => {
+		const lists = await Promise.all(
+			categories.map((category) =>
+				categoryTitles(db, account, kind, category).catch((error) => {
+					console.warn(`IPTV ${kind} category ${category} could not be loaded:`, error.message);
+					return [];
+				})
+			)
+		);
+		// A title listed in several categories once, in all of them.
+		const byId = new Map<string, CatalogTitle>();
+		for (const title of lists.flat()) {
+			const seen = byId.get(title.item.id);
+			if (seen) seen.categories = [...new Set([...seen.categories, ...title.categories])];
+			else byId.set(title.item.id, { ...title, categories: [...title.categories] });
+		}
+		return [...byId.values()];
+	})();
+	// The version moves on while listings load: keep the result under the signature it began with.
+	merged.set(kind, { signature, titles });
+	titles.catch(() => merged.delete(kind));
+	return titles;
 }
+
+/** Item ids → titles, for looking up one title quickly. */
+const byIdIndex = new Map<VodKind, { titles: CatalogTitle[]; index: Map<string, CatalogTitle> }>();
 
 /** One title of the chosen categories, by item id. */
 export async function catalogTitle(db: DB, id: string) {
 	const kind = id.startsWith('iptv-m') ? 'movie' : id.startsWith('iptv-s') ? 'series' : null;
 	if (!kind) return null;
-	return (await catalogTitles(db, kind)).find((t) => t.item.id === id) ?? null;
+	const titles = await catalogTitles(db, kind);
+	let hit = byIdIndex.get(kind);
+	if (hit?.titles !== titles) {
+		hit = { titles, index: new Map(titles.map((t) => [t.item.id, t])) };
+		byIdIndex.set(kind, hit);
+	}
+	return hit.index.get(id) ?? null;
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -248,7 +276,10 @@ function byTitle(a: MediaItem, b: MediaItem) {
 /** A sort's value for a title; titles without one go last, whichever the direction. */
 const SORT_KEYS: Partial<Record<LibrarySort, (item: MediaItem) => number | undefined>> = {
 	added: (item) => item.addedAt,
-	released: (item) => item.year,
+	released: (item) =>
+		item.releaseDate
+			? Date.parse(item.releaseDate) || undefined
+			: item.year && Date.UTC(item.year, 0),
 	rating: (item) => item.ratings.find((r) => r.source === 'IPTV')?.value,
 	imdb: (item) => item.ratings.find((r) => r.source === 'IMDb')?.value
 };
@@ -278,15 +309,35 @@ export async function iptvItems(
 	dir: SortDir = LIBRARY_SORTS[sort].dir
 ): Promise<MediaItem[]> {
 	const titles = await catalogTitles(db, IPTV_LIBRARIES[id].kind);
-	const watched = filters.unwatched ? watchedIds(db, userId) : null;
-	const items = titles
-		.filter((t) => !filters.genre || t.categories.includes(filters.genre))
-		.map((t) => t.item)
-		.filter((item) => !filters.year || String(item.year) === filters.year)
-		.filter((item) => !watched?.has(item.id));
-	// Sorting by IMDb rating needs every title's; otherwise only the page shown gets them.
-	return (sort === 'imdb' ? withImdbRatings(items) : items).sort(comparator(sort, dir));
+	const key = `${id}|${sort}|${dir}|${filters.genre ?? ''}|${filters.year ?? ''}`;
+	let hit = sortedCache.get(key);
+	// Sorting by IMDb rating or release date needs every title's (from TMDB); otherwise only the
+	// page shown gets them.
+	const enrich = sort === 'imdb' || sort === 'released';
+	const fresh = hit?.titles === titles && (!enrich || hit.imdb === imdbVersion());
+	if (!fresh) {
+		const items = titles
+			.filter((t) => !filters.genre || t.categories.includes(filters.genre))
+			.map((t) => t.item)
+			.filter((item) => !filters.year || String(item.year) === filters.year);
+		hit = {
+			titles,
+			imdb: imdbVersion(),
+			items: (enrich ? withImdbRatings(items) : items).sort(comparator(sort, dir))
+		};
+		sortedCache.set(key, hit);
+		if (sortedCache.size > 100) sortedCache.delete(sortedCache.keys().next().value!);
+	}
+	if (!filters.unwatched) return hit!.items;
+	const watched = watchedIds(db, userId);
+	return hit!.items.filter((item) => !watched.has(item.id));
 }
+
+/**
+ * Sorted and filtered library lists, reused until the catalogue changes (scrolling asks for one
+ * page after another); sorted by IMDb rating, until ratings or IPTV matches change.
+ */
+const sortedCache = new Map<string, { titles: CatalogTitle[]; imdb: number; items: MediaItem[] }>();
 
 export async function iptvLibraryPage(
 	db: DB,
@@ -303,7 +354,14 @@ export async function iptvLibraryPage(
 	const items = await iptvItems(db, userId, id, options.sort, options.filters, options.dir);
 	const page = items.slice(options.offset, options.offset + Math.min(options.size, 200));
 	return {
-		items: withProgress(db, userId, options.sort === 'imdb' ? page : withImdbRatings(page)),
+		items: await withVariants(
+			db,
+			withProgress(
+				db,
+				userId,
+				options.sort === 'imdb' || options.sort === 'released' ? page : withImdbRatings(page)
+			)
+		),
 		offset: options.offset,
 		total: items.length
 	};
@@ -315,7 +373,7 @@ export async function iptvLibraryOptions(db: DB, id: IptvLibraryId) {
 	const account = providerAccount();
 	const chosen = new Set(selectedCategories(db)[kind]);
 	const [categories, titles] = await Promise.all([
-		account ? providerCategories(account, kind).catch((): Category[] => []) : [],
+		account ? cachedCategories(db, account, kind).catch((): Category[] => []) : [],
 		catalogTitles(db, kind)
 	]);
 	const years = [...new Set(titles.map((t) => t.item.year).filter((y) => y !== undefined))].sort(
@@ -376,5 +434,76 @@ export async function searchIptv(db: DB, query: string, limit = 12) {
 		catalogTitles(db, 'movie'),
 		catalogTitles(db, 'series')
 	]);
-	return { movies: withImdbRatings(match(movies)), shows: withImdbRatings(match(series)) };
+	return {
+		movies: await withVariants(db, withImdbRatings(match(movies))),
+		shows: await withVariants(db, withImdbRatings(match(series)))
+	};
+}
+
+/** How many titles of a catalogue share each name: more than one, and they're told apart. */
+const copiesOf = new WeakMap<CatalogTitle[], Map<string, number>>();
+
+const copyKey = (item: MediaItem) => `${item.type}:${titleKey(item.title)}`;
+
+function copyCounts(titles: CatalogTitle[]) {
+	let counts = copiesOf.get(titles);
+	if (!counts) {
+		counts = new Map();
+		for (const { item } of titles) counts.set(copyKey(item), (counts.get(copyKey(item)) ?? 0) + 1);
+		copiesOf.set(titles, counts);
+	}
+	return counts;
+}
+
+/** Category names by id, for labels. */
+async function categoryNames(db: DB, kind: VodKind) {
+	const account = providerAccount();
+	const list = account ? await cachedCategories(db, account, kind).catch((): Category[] => []) : [];
+	return new Map(list.map((c) => [c.id, c.name]));
+}
+
+/**
+ * "NL ▎HBO MAX · 1080p": where a copy of a title is listed, and its quality once probed. `all`:
+ * every category it is listed in, without the quality (for its details page, which shows that).
+ */
+export function variantLabel(db: DB, title: CatalogTitle, names: Map<string, string>, all = false) {
+	const categories = title.categories.map((c) => names.get(c)).filter((n) => n !== undefined);
+	const where = all ? categories.join(', ') : categories[0];
+	const quality =
+		!all && title.item.type === 'movie' ? qualityOf(storedProbe(db, title.item.id)) : undefined;
+	return [where, quality].filter(Boolean).join(' · ') || undefined;
+}
+
+/**
+ * Items labelled with which copy they are (category, quality), where the provider offers the same
+ * title more than once in the chosen categories; other items are left as they are.
+ */
+export async function withVariants<T extends MediaItem>(db: DB, items: T[]): Promise<T[]> {
+	const kinds = new Set(
+		items.filter((i) => i.type === 'movie' || i.type === 'show').map((i) => i.type)
+	);
+	if (!kinds.size) return items;
+	const lookup = new Map<string, { titles: CatalogTitle[]; names: Map<string, string> }>();
+	for (const type of kinds) {
+		const kind: VodKind = type === 'movie' ? 'movie' : 'series';
+		const [titles, names] = await Promise.all([catalogTitles(db, kind), categoryNames(db, kind)]);
+		lookup.set(type, { titles, names });
+	}
+	return Promise.all(
+		items.map(async (item) => {
+			const of = lookup.get(item.type);
+			if (!of || !item.id.startsWith('iptv-')) return item;
+			if ((copyCounts(of.titles).get(copyKey(item)) ?? 0) < 2) return item;
+			const title = await catalogTitle(db, item.id);
+			const variant = title && variantLabel(db, title, of.names);
+			return variant ? { ...item, variant } : item;
+		})
+	);
+}
+
+/** The IPTV titles offered more than once (for probing their quality ahead of time). */
+export async function multipleCopies(db: DB) {
+	const titles = await catalogTitles(db, 'movie');
+	const counts = copyCounts(titles);
+	return titles.filter((t) => (counts.get(copyKey(t.item)) ?? 0) > 1).map((t) => t.item.id);
 }

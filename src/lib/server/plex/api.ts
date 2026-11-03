@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
  */
 import { z } from 'zod';
 import type { Hub, Library, MediaItem, Page, Program, SearchResults } from '#lib/plex-types.js';
+import { labelSources } from '#lib/sources.js';
 import { catalog, catchupChannels, matchRecordings } from '../catchup/catalog';
 import { db } from '../db';
 import { withImdbRatings } from '../imdb/ratings';
@@ -553,8 +554,9 @@ export async function search(plex: PlexSession, query: string): Promise<SearchRe
 			}
 		}
 	}
-	results.movies = [...results.movies, ...iptv.movies];
-	results.shows = [...results.shows, ...iptv.shows];
+	// The same title from Plex and the IPTV provider: each says where it's from.
+	results.movies = labelSources([...results.movies, ...iptv.movies]);
+	results.shows = labelSources([...results.shows, ...iptv.shows]);
 	if (tv) {
 		// Recorded programmes (IPTV catch-up) of the user's channels, alongside the guide search.
 		const recordings = catchupChannels().size

@@ -1,37 +1,86 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import {
+		formatDate,
 		formatDuration,
 		formatRating,
 		formatTimestamp,
 		progress,
+		trackNames,
 		watchHref
 	} from '#lib/media.js';
-	import type { MediaItem } from '#lib/plex-types.js';
+	import type { MediaItem, MediaVersion } from '#lib/plex-types.js';
+	import BackButton from './BackButton.svelte';
 	import Icon from './Icon.svelte';
 	import PersonRow from './PersonRow.svelte';
 	import WatchedToggle from './WatchedToggle.svelte';
 
-	let { item }: { item: MediaItem } = $props();
+	let {
+		item,
+		media = null
+	}: {
+		item: MediaItem;
+		/** The file's version when the item has none yet (an IPTV title, once probed). */
+		media?: Promise<MediaVersion | null> | null;
+	} = $props();
+
+	let probed = $state<MediaVersion | null>(null);
+	let checking = $state(false);
+	$effect(() => {
+		probed = null;
+		if (!media) return;
+		let current = true;
+		checking = true;
+		media
+			.then((v) => {
+				if (current) probed = v;
+			})
+			.catch(() => {})
+			.finally(() => {
+				if (current) checking = false;
+			});
+		return () => {
+			current = false;
+		};
+	});
 
 	let versionId = $state<number | undefined>(undefined);
 	const version = $derived(
-		item.versions.find((v) => v.id === versionId) ?? item.versions[0] ?? null
+		item.versions.find((v) => v.id === versionId) ?? item.versions[0] ?? probed
 	);
 	const versionParam = $derived(item.versions.length > 1 ? version?.id : undefined);
 	const fraction = $derived(progress(item));
-	const badges = $derived([version?.resolution, version?.hdr, version?.audio].filter(Boolean));
+	const CODECS: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1' };
+	const codec = (name?: string) => (name ? CODECS[name.toLowerCase()] : undefined);
+	const badges = $derived(
+		[version?.resolution, version?.hdr, codec(version?.videoCodec), version?.audio].filter(
+			(b): b is string => !!b
+		)
+	);
+	const audioTracks = $derived(trackNames(version, 'audio'));
+	const subtitleTracks = $derived(trackNames(version, 'subtitle'));
 	const facts = $derived(
 		[
-			item.type === 'episode' && item.releaseDate ? item.releaseDate : item.year,
+			item.type === 'episode' && item.releaseDate ? formatDate(item.releaseDate) : item.year,
 			item.contentRating,
-			formatDuration(item.duration)
+			formatDuration(item.duration ?? version?.duration)
 		].filter(Boolean)
 	);
 	const available = $derived(version?.parts.every((p) => p.accessible) ?? true);
+	/** Where Back goes when the page was opened directly. */
+	const backTo = $derived(
+		item.type === 'episode' && (item.parentId ?? item.grandparentId)
+			? resolve('/(app)/item/[id]', { id: (item.parentId ?? item.grandparentId)! })
+			: item.id.startsWith('iptv-')
+				? resolve('/(app)/library/[id]', { id: 'iptv-movies' })
+				: item.librarySectionId
+					? resolve('/(app)/library/[id]', { id: item.librarySectionId })
+					: resolve('/(app)')
+	);
 </script>
 
 <article class="relative isolate">
+	<BackButton fallback={backTo} />
 	{#if item.art}
 		<div class="absolute inset-x-0 top-0 -z-10 h-[60vh] overflow-hidden">
 			<img src={item.art} alt="" class="h-full w-full object-cover opacity-50" />
@@ -71,6 +120,8 @@
 						<li class="rounded border border-border px-2 py-0.5 text-xs font-semibold">{badge}</li>
 					{/each}
 				</ul>
+			{:else if checking}
+				<p class="text-sm text-muted" data-testid="media-checking">Checking the file…</p>
 			{/if}
 
 			{#if fraction !== null}
@@ -142,7 +193,14 @@
 
 			{#if item.summary}<p class="max-w-prose leading-relaxed">{item.summary}</p>{/if}
 
-			<dl class="grid max-w-prose grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+			<dl
+				class="grid max-w-prose grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl border border-border bg-surface/60 p-4 text-sm"
+				aria-label="About"
+			>
+				{#if item.releaseDate && item.type !== 'episode'}
+					<dt class="text-muted">Released</dt>
+					<dd>{formatDate(item.releaseDate)}</dd>
+				{/if}
 				{#if item.genres.length}
 					<dt class="text-muted">Genres</dt>
 					<dd>{item.genres.join(', ')}</dd>
@@ -158,6 +216,38 @@
 				{#if item.studio}
 					<dt class="text-muted">Studio</dt>
 					<dd>{item.studio}</dd>
+				{/if}
+				{#if item.variant}
+					<dt class="text-muted">Category</dt>
+					<dd>{item.variant}</dd>
+				{/if}
+				{#if version?.resolution || version?.videoCodec}
+					<dt class="text-muted">Video</dt>
+					<dd>
+						{[
+							version.resolution,
+							codec(version.videoCodec) ?? version.videoCodec?.toUpperCase(),
+							version.hdr
+						]
+							.filter(Boolean)
+							.join(' · ')}
+					</dd>
+				{/if}
+				{#if audioTracks.length}
+					<dt class="text-muted">Audio</dt>
+					<dd>{audioTracks.join(', ')}</dd>
+				{/if}
+				{#if subtitleTracks.length || version || checking}
+					<dt class="text-muted">Subtitles</dt>
+					<dd data-testid="subtitle-list">
+						{#if subtitleTracks.length}
+							{subtitleTracks.join(', ')}
+						{:else if version}
+							None
+						{:else}
+							<span class="text-muted">Checking…</span>
+						{/if}
+					</dd>
 				{/if}
 			</dl>
 		</div>

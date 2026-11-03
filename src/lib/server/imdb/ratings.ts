@@ -61,6 +61,7 @@ export async function syncImdbRatings(db: DB, url = RATINGS_URL, now = Date.now(
 		sqlite.exec('INSERT INTO imdb_ratings SELECT * FROM imdb_ratings_new');
 		sqlite.exec('DELETE FROM imdb_ratings_new');
 	})();
+	imdbChanged();
 	const value = String(now);
 	db.insert(appSettings)
 		.values({ key: SYNCED_KEY, value })
@@ -91,20 +92,31 @@ export function ratingsOf(db: DB, tconsts: string[]) {
 	return result;
 }
 
-/** The IMDb titles of IPTV items (as found through TMDB), by item id. */
-export function iptvImdbIds(db: DB, itemIds: string[]) {
+/** What TMDB told about IPTV items (IMDb title, release date), by item id. */
+export function iptvMatches(db: DB, itemIds: string[]) {
 	const ids = [...new Set(itemIds.filter((id) => id.startsWith('iptv-')))];
-	const result = new Map<string, string>();
+	const result = new Map<string, { imdbId: string | null; releaseDate: string | null }>();
 	for (let i = 0; i < ids.length; i += 500) {
 		for (const row of db
 			.select()
 			.from(iptvImdb)
 			.where(inArray(iptvImdb.itemId, ids.slice(i, i + 500)))
 			.all()) {
-			if (row.imdbId) result.set(row.itemId, row.imdbId);
+			if (row.imdbId || row.releaseDate) result.set(row.itemId, row);
 		}
 	}
 	return result;
+}
+
+/** Goes up when ratings or IPTV matches change, so lists sorted by rating know to re-sort. */
+let ratingsVersion = 0;
+
+export function imdbVersion() {
+	return ratingsVersion;
+}
+
+export function imdbChanged() {
+	ratingsVersion++;
 }
 
 /** The database ratings are read from: set when the app starts (unit tests leave it unset). */
@@ -116,27 +128,37 @@ export function useImdbRatings(db: () => DB) {
 
 /**
  * Items with their IMDb rating first among their ratings (Plex items by the IMDb id Plex gives,
- * IPTV items by the one found through TMDB). Items without one are left as they are.
+ * IPTV items by the one found through TMDB). IPTV items also get their release date from TMDB
+ * (and their year, when the provider gives none). Items without either are left as they are.
  */
 export function withImdbRatings<T extends MediaItem>(items: T[], db = source?.()): T[] {
 	if (!db || !items.length) return items;
-	const iptv = iptvImdbIds(
+	const iptv = iptvMatches(
 		db,
 		items.map((i) => i.id)
 	);
-	const imdbOf = (item: T) => item.imdbId ?? iptv.get(item.id);
+	const imdbOf = (item: T) => item.imdbId ?? iptv.get(item.id)?.imdbId ?? undefined;
 	const ratings = ratingsOf(
 		db,
 		items.map(imdbOf).filter((id): id is string => !!id)
 	);
 	return items.map((item) => {
+		const match = iptv.get(item.id);
+		const released = match?.releaseDate;
+		const dated: T = released
+			? {
+					...item,
+					releaseDate: released,
+					year: item.year ?? Number(released.slice(0, 4))
+				}
+			: item;
 		const id = imdbOf(item);
 		const value = id ? ratings.get(id) : undefined;
-		if (value === undefined) return item;
+		if (value === undefined) return dated;
 		// IMDb's replaces an IPTV provider's own rating.
 		const others = item.ratings.filter((r) => r.source !== 'IMDb' && r.source !== 'IPTV');
 		return {
-			...item,
+			...dated,
 			imdbId: id,
 			ratings: [{ source: 'IMDb', type: 'audience', value }, ...others]
 		};

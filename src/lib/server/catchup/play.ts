@@ -63,12 +63,32 @@ async function connectionFree(account: XtreamAccount) {
  * job. Another stream of this account the app runs holds its connection: this browser's own
  * (left by a previous programme or title) gives way; someone else's doesn't.
  */
+/** A probe of a title's file the app made on its own (for a details page), while it runs. */
+let probing: Promise<unknown> | null = null;
+
+/**
+ * Runs a probe nobody is waiting to play: one at a time (null when one runs already), and a stream
+ * starting meanwhile waits for it to end rather than finding the connection taken.
+ */
+export function probeQuietly<T>(task: () => Promise<T>): Promise<T | null> {
+	if (probing) return Promise.resolve(null);
+	const run = task().catch(() => null);
+	probing = run;
+	void run.finally(() => {
+		if (probing === run) probing = null;
+	});
+	return run;
+}
+
 export async function claimProvider(
 	plex: PlexSession,
 	appSessionHash: string,
 	account: XtreamAccount
 ) {
 	const accountKey = `${account.base}|${account.username}`;
+	if (probing) {
+		await Promise.race([probing, new Promise((resolve) => setTimeout(resolve, 20_000))]);
+	}
 	const running = activeDownload(accountKey);
 	if (running) {
 		const owner = allPlaybacks().find((p) => p.iptv?.job === running);

@@ -17,6 +17,6 @@
 	{:else if data.item.type === 'season'}
 		<SeasonDetails season={data.item} episodes={data.episodes} />
 	{:else}
-		<MediaDetails item={data.item} />
+		<MediaDetails item={data.item} media={data.media} />
 	{/if}
 {/key}

@@ -84,12 +84,16 @@ Recordings are H.264 with AAC audio, like most IPTV, and play as they are. Telet
 
 The same Xtream Codes provider usually offers movies and series too. With Threadfin mounted (see above), an administrator chooses which of the provider's categories to offer under **Admin → IPTV** (providers have hundreds, in many languages). They then appear as the **IPTV Films** and **IPTV Series** libraries, with the categories as a filter, and in search. On phones, both share one **IPTV** tab.
 
+The app keeps the provider's lists and title details on the server (in the database), so pages don't wait for the provider; it refreshes them every night at about 04:00 (server time). Newly chosen categories are fetched when you save them.
+
+A title's page shows its quality and its audio and subtitle languages once its file has been read (a few seconds, done when the page is opened while the provider connection is free; what was found is kept). Films the provider offers more than once are labelled with their category and quality; after the nightly refresh the app reads the files of such films one at a time, only while the connection is free, until 07:00. With a TMDB key (see below), pages also show TMDB's cast, crew and release dates.
+
 Playing a title: the app reads it from the provider with ffmpeg, starting where you start or seek to, and serves it as HLS from the data volume (deleted when playback ends). H.264 video is passed through as it is, and audio becomes stereo AAC where needed. Other video (older Xvid files, HEVC) has to be converted, which is heavy work:
 
 - With an **Intel GPU**, let the app use it: add `docker-compose.vaapi.yml` to `COMPOSE_FILE` and set `RENDER_GID` to the host's `render` group id (`getent group render | cut -d: -f3`) in `.env`. The app checks once whether the GPU works and uses it from then on.
 - Without it, such videos are converted on the CPU at no more than 720p, which small servers may not manage in real time.
 
-Text subtitles in the file are shown (Dutch ones by default for films in another language); image subtitles are not. Watch progress isn't kept for IPTV titles. A title uses the provider account's connection for as long as it plays, so with a one-stream subscription Live TV and Watch again can't play meanwhile (and the other way round).
+Text subtitles in the file are shown (Dutch ones by default for films in another language); image subtitles are not. The app keeps watch progress of IPTV titles itself (Plex doesn't know them). A title uses the provider account's connection for as long as it plays, so with a one-stream subscription Live TV and Watch again can't play meanwhile (and the other way round).
 
 ### IMDb ratings
 

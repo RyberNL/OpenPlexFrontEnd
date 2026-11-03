@@ -5,7 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultSubtitle, versionOf } from './play';
-import { parseProbe, planFor, probe, startTranscode, transcodeArgs, type Probe } from './transcode';
+import {
+	parseProbe,
+	planFor,
+	probe,
+	startTranscode,
+	streamStart,
+	transcodeArgs,
+	type Probe
+} from './transcode';
 
 const film: Probe = {
 	duration: 7_200_000,
@@ -168,9 +176,11 @@ describe('transcodeArgs', () => {
 	it('seeks the input, and writes subtitles with item times', () => {
 		const plan = planFor(film, { quality: 'original', audio: 2, subtitle: 4, hardware: false });
 		const args = transcodeArgs(url, plan, { offset: 600, dir: '/x', hardware: false }).join(' ');
-		expect(args).toContain('-ss 600.000 -i http://provider.example/movie/u/p/1.mkv');
-		expect(args).toContain('-map 0:V:0? -map 0:2 -c:v copy -c:a copy');
-		expect(args).toContain('-map 0:4 -c:s webvtt -output_ts_offset 600.000 -f webvtt');
+		expect(args).toContain(
+			'-ss 600.000 -copyts -start_at_zero -i http://provider.example/movie/u/p/1.mkv'
+		);
+		expect(args).toContain('-map 0:V:0? -map 0:2 -c:v copy -c:a copy -muxdelay 0 -f hls');
+		expect(args).toContain('-map 0:4 -c:s webvtt -f webvtt');
 		expect(args).toContain('-readrate 4');
 	});
 
@@ -243,6 +253,10 @@ describe.skipIf(!hasFfmpeg)('probe and transcode a provider file', () => {
 				dir,
 				'acct'
 			);
+			// Copied, the picture starts at the keyframe before 0:10 (the clip has one every 2 s).
+			const start = await streamStart(job);
+			expect(start).toBeGreaterThan(7_900);
+			expect(start).toBeLessThan(8_200);
 			await job.finished;
 			expect(job.state).toBe('done');
 			const playlist = fs.readFileSync(path.join(dir, 'index.m3u8'), 'utf8');

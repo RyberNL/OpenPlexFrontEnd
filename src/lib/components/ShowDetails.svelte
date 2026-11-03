@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { formatRating, unwatchedCount, watchHref } from '#lib/media.js';
+	import { resolve } from '$app/paths';
+	import { formatDate, formatRating, unwatchedCount, watchHref } from '#lib/media.js';
 	import type { MediaItem } from '#lib/plex-types.js';
+	import BackButton from './BackButton.svelte';
 	import Icon from './Icon.svelte';
 	import PersonRow from './PersonRow.svelte';
 	import PosterCard from './PosterCard.svelte';
@@ -13,9 +15,17 @@
 	const nextLabel = $derived(
 		next ? `${next.viewOffset ? 'Resume' : 'Play'} S${next.parentIndex}·E${next.index}` : null
 	);
+	const backTo = $derived(
+		show.id.startsWith('iptv-')
+			? resolve('/(app)/library/[id]', { id: 'iptv-series' })
+			: show.librarySectionId
+				? resolve('/(app)/library/[id]', { id: show.librarySectionId })
+				: resolve('/(app)')
+	);
 </script>
 
 <article class="relative isolate">
+	<BackButton fallback={backTo} />
 	{#if show.art}
 		<div class="absolute inset-x-0 top-0 -z-10 h-[60vh] overflow-hidden">
 			<img src={show.art} alt="" class="h-full w-full object-cover opacity-50" />
@@ -59,7 +69,31 @@
 			{/if}
 			<div><WatchedToggle watched={show.watched} /></div>
 			{#if show.summary}<p class="max-w-prose leading-relaxed">{show.summary}</p>{/if}
-			{#if show.genres.length}<p class="text-sm text-muted">{show.genres.join(', ')}</p>{/if}
+			<dl
+				class="grid max-w-prose grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl border border-border bg-surface/60 p-4 text-sm empty:hidden"
+				aria-label="About"
+			>
+				{#if show.releaseDate}
+					<dt class="text-muted">First aired</dt>
+					<dd>{formatDate(show.releaseDate)}</dd>
+				{/if}
+				{#if show.genres.length}
+					<dt class="text-muted">Genres</dt>
+					<dd>{show.genres.join(', ')}</dd>
+				{/if}
+				{#if show.directors.length}
+					<dt class="text-muted">Created by</dt>
+					<dd>{show.directors.map((d) => d.name).join(', ')}</dd>
+				{/if}
+				{#if show.studio}
+					<dt class="text-muted">Network</dt>
+					<dd>{show.studio}</dd>
+				{/if}
+				{#if show.variant}
+					<dt class="text-muted">Category</dt>
+					<dd>{show.variant}</dd>
+				{/if}
+			</dl>
 		</div>
 	</div>
 

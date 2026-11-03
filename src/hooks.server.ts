@@ -7,6 +7,7 @@ import { downloadsRoot } from '#lib/server/catchup/play.js';
 import { transcodesRoot } from '#lib/server/iptv/play.js';
 import { useImdbRatings } from '#lib/server/imdb/ratings.js';
 import { scheduleImdbJobs } from '#lib/server/iptv/imdb-sync.js';
+import { scheduleCatalogueRefresh } from '#lib/server/iptv/refresh.js';
 import { config } from '#lib/server/config.js';
 import { db } from '#lib/server/db/index.js';
 import { PlexUnreachableError } from '#lib/server/plex/errors.js';
@@ -24,6 +25,8 @@ export const init: ServerInit = () => {
 	// IMDb ratings: shown on titles from the stored ratings, which a daily job keeps current.
 	useImdbRatings(db);
 	scheduleImdbJobs(db);
+	// IPTV movies and series are served from a local copy, refreshed every night.
+	scheduleCatalogueRefresh(db);
 	setInterval(() => pruneChallenges(db()), 10 * 60_000).unref();
 	setInterval(() => void sweepStalePlaybacks(db()), 30_000).unref();
 };

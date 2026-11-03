@@ -4,22 +4,26 @@ import type { MediaItem, Stream } from '#lib/plex-types.js';
 import { METHOD_LABELS, type Quality } from '#lib/playback.js';
 import { describeUserAgent } from '#lib/user-agent.js';
 import type { User } from '../auth/session';
-import { claimProvider, refusal } from '../catchup/play';
+import { activeDownload } from '../catchup/download';
+import { claimProvider, probeQuietly, refusal } from '../catchup/play';
+import { hasFreeConnection } from '../catchup/xtream';
 import { config } from '../config';
 import type { DB } from '../db';
 import type { ClientIdentity } from '../plex/http';
 import type { PlexSession } from '../plex/session';
 import { createPlayback, newPlexSessionId } from '../playback/sessions';
 import { UnavailableError, type PlaybackInfo, type StartRequest } from '../playback/start';
+import { multipleCopies } from './catalog';
 import { iptvItemDetails, movieDetails, parseIptvId, seriesDetails } from './details';
+import { probeOf, resolutionOf, storedProbe } from './media';
 import { progressOf, WATCHED_AT, withProgress } from './progress';
 import { providerAccount } from './provider';
 import {
 	hardwareEncoding,
 	planFor,
-	probe,
 	ProbeError,
 	startTranscode,
+	streamStart,
 	transcodeArgs,
 	type Plan,
 	type Probe
@@ -60,20 +64,6 @@ async function source(db: DB, id: string) {
 		};
 	}
 	return null;
-}
-
-/** Probes are reused for a while: they cost a provider request. */
-const PROBE_TTL = 3600_000;
-const probes = new Map<string, { at: number; probe: Promise<Probe> }>();
-
-function probeOnce(id: string, url: string) {
-	const hit = probes.get(id);
-	if (hit && Date.now() - hit.at < PROBE_TTL) return hit.probe;
-	const result = probe(url);
-	probes.set(id, { at: Date.now(), probe: result });
-	result.catch(() => probes.delete(id));
-	if (probes.size > 500) probes.delete(probes.keys().next().value!);
-	return result;
 }
 
 /** Audio and subtitle choices per user and title, for as long as the app runs. */
@@ -216,15 +206,7 @@ export function versionOf(
 		container: probe.container,
 		videoCodec: v?.codec,
 		audioCodec: probe.audio.find((a) => a.index === plan.audio?.index)?.codec,
-		resolution: height
-			? height >= 2000
-				? '4K'
-				: height >= 1000
-					? '1080p'
-					: height >= 700
-						? '720p'
-						: 'SD'
-			: undefined,
+		resolution: resolutionOf(height),
 		parts: [
 			{ id: 1, duration, container: probe.container, accessible: true, previews: false, streams }
 		]
@@ -250,7 +232,7 @@ export async function startIptvPlayback(
 
 	let info: Probe;
 	try {
-		info = await probeOnce(found.item.id, found.url);
+		info = await probeOf(db, found.item.id, found.url);
 	} catch (e) {
 		if (e instanceof ProbeError) throw await refusal(found.account, e.message);
 		throw e;
@@ -283,6 +265,13 @@ export async function startIptvPlayback(
 		dir,
 		accountKey
 	);
+	// Copied, the picture starts at the keyframe before `offset`: the player is told where, so its
+	// clock (and the subtitles) match the picture, and it skips ahead to `offset` itself.
+	let streamOffset = offset;
+	if (plan.video.copy && offset > 0) {
+		const start = await streamStart(job);
+		if (start !== null && start <= offset && start > offset - 60_000) streamOffset = start;
+	}
 
 	const device: ClientIdentity = {
 		clientIdentifier: `plex-web-${request.deviceId}`,
@@ -307,7 +296,7 @@ export async function startIptvPlayback(
 		quality,
 		caps: request.caps,
 		device,
-		streamOffset: offset,
+		streamOffset,
 		startAt: offset,
 		duration: duration ?? 0,
 		subtitleMode: 'none',
@@ -326,7 +315,7 @@ export async function startIptvPlayback(
 		method,
 		methodLabel: METHOD_LABELS[method],
 		reason: plan.reason,
-		streamOffset: offset,
+		streamOffset,
 		startAt: offset,
 		quality,
 		versionId: version.id,
@@ -340,4 +329,46 @@ export async function startIptvPlayback(
 		previews: null,
 		item
 	};
+}
+
+/**
+ * A title's file as a version (quality, audio and subtitle tracks) for its details page: from its
+ * stored probe, else probed now, only while the provider account's connection is free (no stream
+ * of the app's, nor another player's). Null when it can't be told now.
+ */
+export async function iptvMedia(db: DB, id: string) {
+	let info = storedProbe(db, id);
+	if (!info) {
+		const found = await source(db, id).catch(() => null);
+		if (!found) return null;
+		const accountKey = `${found.account.base}|${found.account.username}`;
+		if (activeDownload(accountKey)) return null;
+		if (!(await hasFreeConnection(found.account).catch(() => false))) return null;
+		info = await probeQuietly(() => probeOf(db, id, found.url));
+	}
+	if (!info?.video) return null;
+	const audio = (info.audio.find((a) => a.default) ?? info.audio[0])?.index;
+	const plan = planFor(info, {
+		quality: 'original',
+		audio,
+		subtitle: defaultSubtitle(info, audio),
+		hardware: false
+	});
+	return versionOf(info, plan, info.duration);
+}
+
+/**
+ * Probes the movies the provider offers more than once (one at a time, a few seconds apart, only
+ * while its connection is free), so their copies can be told apart by quality. Stops at `until`.
+ * Returns how many were probed.
+ */
+export async function probeCopies(db: DB, until: number, pause = 5_000) {
+	let probed = 0;
+	for (const id of await multipleCopies(db)) {
+		if (Date.now() > until) break;
+		if (storedProbe(db, id)) continue;
+		if (await iptvMedia(db, id)) probed++;
+		await new Promise((resolve) => setTimeout(resolve, pause));
+	}
+	return probed;
 }

@@ -86,8 +86,21 @@ test('with a TMDB key, IPTV titles get IMDb ratings, and sort by them', async ({
 		.poll(() => posterTitles(page))
 		.toEqual(['De Tweeling', 'Zwartboek', 'Soldaat van Oranje']);
 
+	// TMDB's release dates sort the titles (De Tweeling 2002, Zwartboek 2006), with the year in
+	// a title's name where TMDB has none (Soldaat van Oranje - 1977).
+	await page.goto('/library/iptv-movies?sort=released&dir=asc');
+	expect(await posterTitles(page)).toEqual(['Soldaat van Oranje', 'De Tweeling', 'Zwartboek']);
+
+	// The details page shows TMDB's cast, with their roles, and its tagline.
+	await page.goto('/item/iptv-m5002');
+	const cast = page.getByRole('list', { name: 'Cast' });
+	await expect(cast).toContainText('Carice van Houten');
+	await expect(cast).toContainText('Rachel Stein');
+	await expect(page.getByText('Oorlog kent geen helden')).toBeVisible();
+
 	await page.goto('/item/iptv-s6001');
 	await expect(page.getByText('IMDb 8.1')).toBeVisible();
+	await expect(page.getByText('10 January 2022')).toBeVisible();
 	await page.goto('/admin/iptv');
 	await expect(page.getByTestId('imdb-status')).toContainText('IPTV titles matched: 3 of 4');
 });

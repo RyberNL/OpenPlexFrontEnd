@@ -224,12 +224,26 @@ export const imdbRatings = sqliteTable('imdb_ratings', {
 });
 
 /**
- * Which IMDb title an IPTV movie or show is (found through TMDB); `imdbId` null when none was
- * found (tried again after a while, see `checkedAt`).
+ * Which IMDb title an IPTV movie or show is (found through TMDB), and when it came out; `imdbId`
+ * null when none was found (tried again after a while, see `checkedAt`).
  */
 export const iptvImdb = sqliteTable('iptv_imdb', {
 	itemId: text('item_id').primaryKey(),
 	imdbId: text('imdb_id'),
 	tmdbId: integer('tmdb_id'),
-	checkedAt: integer('checked_at').notNull()
+	checkedAt: integer('checked_at').notNull(),
+	/** First release (movies) or first air date (shows), "YYYY-MM-DD", from TMDB. */
+	releaseDate: text('release_date'),
+	/** When the release date was asked for (null: matched before dates were kept). */
+	datedAt: integer('dated_at')
+});
+
+/**
+ * What the IPTV provider last sent, by request (category lists, title details…), so pages don't
+ * wait for the provider: refreshed every night, or when older than its use allows.
+ */
+export const iptvCache = sqliteTable('iptv_cache', {
+	key: text('key').primaryKey(),
+	value: text('value').notNull(),
+	fetchedAt: integer('fetched_at').notNull()
 });

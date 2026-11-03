@@ -27,6 +27,8 @@
 	const fraction = $derived(progress(item));
 	const unwatched = $derived(unwatchedCount(item));
 	const sub = $derived(subtitle(item));
+	/** Where the item comes from, and which copy it is (see labelSources, withVariants). */
+	const label = $derived([item.source, item.variant].filter(Boolean).join(' · '));
 	const imdb = $derived(item.ratings.find((r) => r.source === 'IMDb')?.value);
 </script>
 
@@ -60,6 +62,13 @@
 				class="absolute top-1.5 left-1.5 rounded bg-[#f5c518] px-1 text-[11px] leading-5 font-bold text-black tabular-nums shadow"
 				aria-label="IMDb rating {imdb.toFixed(1)}"
 				data-testid="imdb-badge"><span aria-hidden="true">IMDb {imdb.toFixed(1)}</span></span
+			>
+		{/if}
+		{#if label}
+			<span
+				class="absolute right-1.5 bottom-2 left-1.5 w-fit max-w-[calc(100%-0.75rem)] truncate rounded bg-black/75 px-1.5 text-[11px] leading-5 font-semibold text-white"
+				title={label}
+				data-testid="source-label">{label}</span
 			>
 		{/if}
 		{#if item.watched}

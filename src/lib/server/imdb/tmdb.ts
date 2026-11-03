@@ -85,19 +85,27 @@ export type TmdbGet = ReturnType<typeof tmdbClient>;
 const searchSchema = z.object({
 	results: z.array(z.looseObject({ id: z.number(), popularity: z.number().optional() })).default([])
 });
-const imdbIdSchema = z.looseObject({ imdb_id: z.string().nullish() });
+const detailsSchema = z.looseObject({
+	imdb_id: z.string().nullish(),
+	release_date: z.string().nullish(),
+	first_air_date: z.string().nullish(),
+	external_ids: z.looseObject({ imdb_id: z.string().nullish() }).nullish()
+});
 
 const IMDB_ID = /^tt\d{5,10}$/;
+const DATE = /^\d{4}-\d\d-\d\d$/;
+
+export type TmdbMatch = { tmdbId: number; imdbId: string | null; releaseDate: string | null };
 
 /**
- * The IMDb title of a movie or show: by its TMDB id when known, else TMDB's best match for its
- * title (and year). Null when TMDB finds none, or has no IMDb id for it.
+ * The IMDb title and release date of a movie or show: by its TMDB id when known, else TMDB's best
+ * match for its title (and year). Null when TMDB finds none.
  */
 export async function findImdb(
 	get: TmdbGet,
 	kind: 'movie' | 'tv',
 	title: { name: string; year?: number; tmdbId?: number }
-): Promise<{ tmdbId: number; imdbId: string } | null> {
+): Promise<TmdbMatch | null> {
 	let tmdbId = title.tmdbId;
 	if (!tmdbId) {
 		const yearParam = kind === 'movie' ? 'year' : 'first_air_date_year';
@@ -115,9 +123,15 @@ export async function findImdb(
 		tmdbId = found.success ? found.data.results[0]?.id : undefined;
 		if (!tmdbId) return null;
 	}
-	const ids = imdbIdSchema.safeParse(
-		await get(kind === 'movie' ? `/movie/${tmdbId}` : `/tv/${tmdbId}/external_ids`)
+	const details = detailsSchema.safeParse(
+		await get(`/${kind}/${tmdbId}`, kind === 'tv' ? { append_to_response: 'external_ids' } : {})
 	);
-	const imdbId = ids.success ? ids.data.imdb_id : null;
-	return imdbId && IMDB_ID.test(imdbId) ? { tmdbId, imdbId } : null;
+	if (!details.success) return null;
+	const imdbId = details.data.imdb_id ?? details.data.external_ids?.imdb_id;
+	const date = kind === 'movie' ? details.data.release_date : details.data.first_air_date;
+	return {
+		tmdbId,
+		imdbId: imdbId && IMDB_ID.test(imdbId) ? imdbId : null,
+		releaseDate: date && DATE.test(date) ? date : null
+	};
 }

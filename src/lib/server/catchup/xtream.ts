@@ -51,14 +51,57 @@ function apiUrl(account: XtreamAccount, query: Record<string, string>) {
 
 /** Provider errors never carry the request URL: it holds the account's password. */
 export class ProviderError extends Error {
-	constructor(message: string) {
+	/** `retry`: worth asking again after a pause (overload, network trouble). */
+	constructor(
+		message: string,
+		readonly retry = false
+	) {
 		super(message);
 		this.name = 'ProviderError';
 	}
 }
 
-/** Calls the provider's player API (big listings take a while: `timeout` in ms). */
-export async function api(account: XtreamAccount, query: Record<string, string>, timeout = 20_000) {
+/** Provider API requests at a time: providers turn away bursts (with 404 or 429). */
+const MAX_CONCURRENT = 2;
+let active = 0;
+const waiting: (() => void)[] = [];
+
+async function slot<T>(task: () => Promise<T>): Promise<T> {
+	if (active >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
+	active++;
+	try {
+		return await task();
+	} finally {
+		active--;
+		waiting.shift()?.();
+	}
+}
+
+/** Pauses before retrying a refused request: the provider gets time to cool off. */
+export const RETRY_DELAYS = [1_000, 3_000, 8_000];
+
+/**
+ * Calls the provider's player API (big listings take a while: `timeout` in ms). A few requests at
+ * a time; a refused or failed request is retried after a pause.
+ */
+export async function api(
+	account: XtreamAccount,
+	query: Record<string, string>,
+	timeout = 20_000,
+	delays = RETRY_DELAYS
+) {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await slot(() => request(account, query, timeout));
+		} catch (error) {
+			const delay = delays[attempt];
+			if (delay === undefined || !(error instanceof ProviderError) || !error.retry) throw error;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+		}
+	}
+}
+
+async function request(account: XtreamAccount, query: Record<string, string>, timeout: number) {
 	let response: Response;
 	try {
 		response = await fetch(apiUrl(account, query), {
@@ -66,9 +109,14 @@ export async function api(account: XtreamAccount, query: Record<string, string>,
 			signal: AbortSignal.timeout(timeout)
 		});
 	} catch {
-		throw new ProviderError('The IPTV provider could not be reached');
+		throw new ProviderError('The IPTV provider could not be reached', true);
 	}
-	if (!response.ok) throw new ProviderError(`The IPTV provider answered ${response.status}`);
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => {});
+		// Some providers answer an overload with 404 instead of 429.
+		const retry = response.status === 404 || response.status === 429 || response.status >= 500;
+		throw new ProviderError(`The IPTV provider answered ${response.status}`, retry);
+	}
 	return response.json().catch(() => {
 		throw new ProviderError('The IPTV provider sent an unreadable answer');
 	});

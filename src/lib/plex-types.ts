@@ -95,6 +95,16 @@ export type MediaItem = {
 	ratings: Rating[];
 	/** The IMDb title ("tt0111161"), when known: for its IMDb rating. */
 	imdbId?: string;
+	/**
+	 * Where the item comes from, set in lists where the same title appears from more than one
+	 * source (see `labelSources`).
+	 */
+	source?: 'Plex' | 'IPTV';
+	/**
+	 * Which copy this is, where the IPTV provider offers a title more than once: its category, and
+	 * its quality once known (see `withVariants`).
+	 */
+	variant?: string;
 	studio?: string;
 	addedAt?: number;
 	releaseDate?: string;

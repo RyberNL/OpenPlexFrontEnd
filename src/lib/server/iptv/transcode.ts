@@ -279,6 +279,9 @@ export function transcodeArgs(
 		'4'
 	);
 	if (options.offset > 0) args.push('-ss', options.offset.toFixed(3));
+	// Item times throughout (the file's own timestamps, counted from its start): the subtitle's
+	// cues then line up with the picture, which, copied, starts at the keyframe before `offset`.
+	args.push('-copyts', '-start_at_zero');
 	args.push('-i', url, '-map', '0:V:0?');
 	if (audio) args.push('-map', `0:${audio.index}`);
 
@@ -321,6 +324,9 @@ export function transcodeArgs(
 			...(audio.copy ? [] : ['-ac', '2', '-b:a', '192k'])
 		);
 	args.push(
+		// No muxer delay: the first segment's timestamp is where the stream starts (see streamStart).
+		'-muxdelay',
+		'0',
 		'-f',
 		'hls',
 		'-hls_time',
@@ -339,9 +345,6 @@ export function transcodeArgs(
 			`0:${subtitle.index}`,
 			'-c:s',
 			'webvtt',
-			// Cue times as item times, as the player expects them.
-			'-output_ts_offset',
-			options.offset.toFixed(3),
 			'-f',
 			'webvtt',
 			'-flush_packets',
@@ -350,6 +353,36 @@ export function transcodeArgs(
 		);
 	}
 	return args;
+}
+
+/**
+ * Where (item time, ms) the stream ffmpeg writes in `dir` starts: its first segment's first
+ * timestamp. Copied video can't start at any frame, only at a keyframe, often seconds before the
+ * requested point. Null when it can't be told (no segment within `wait`).
+ */
+export async function streamStart(
+	job: CatchupJob,
+	options: { wait?: number; ffprobe?: string } = {}
+): Promise<number | null> {
+	const first = path.join(job.dir, 's00000.ts');
+	const until = Date.now() + (options.wait ?? 30_000);
+	for (;;) {
+		// Segments are written to a temporary file and renamed once complete.
+		if (await fs.promises.stat(first).catch(() => null)) break;
+		if (job.state !== 'downloading' || Date.now() > until) return null;
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+	try {
+		const { stdout } = await run(
+			options.ffprobe ?? 'ffprobe',
+			['-v', 'error', '-show_entries', 'format=start_time', '-of', 'csv=p=0', first],
+			{ timeout: 10_000 }
+		);
+		const seconds = Number(stdout.trim());
+		return Number.isFinite(seconds) ? Math.round(seconds * 1000) : null;
+	} catch {
+		return null;
+	}
 }
 
 /**

@@ -29,6 +29,20 @@
       "when": 1793652077853,
       "tag": "0003_imdb",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1793697658618,
+      "tag": "0004_iptv_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1793707609555,
+      "tag": "0005_iptv_release_dates",
+      "breakpoints": true
     }
   ]
 }

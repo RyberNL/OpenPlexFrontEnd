@@ -19,11 +19,11 @@ test.afterEach(() => fakePms('clear-patches'));
 test('a movie page shows its details, badges, ratings and cast', async ({ page }) => {
 	await page.goto('/item/160');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 Fast 2 Furious');
-	await expect(page.getByText('2003')).toBeVisible();
+	await expect(page.getByText('2003', { exact: true })).toBeVisible();
 	await expect(page.getByText('PG-13')).toBeVisible();
 	await expect(page.getByText('1 h 48 min')).toBeVisible();
 	await expect(page.getByRole('list', { name: 'Media details' })).toHaveText(
-		/4K\s*HDR10\s*AC3 5\.1/
+		/4K\s*HDR10\s*HEVC\s*AC3 5\.1/
 	);
 	await expect(page.getByText('IMDb 6.0')).toBeVisible();
 	await expect(page.getByText('John Singleton')).toBeVisible();
@@ -84,7 +84,7 @@ test('multiple versions are listed with badges and the chosen one is played', as
 	await expect(versions.getByRole('radio')).toHaveCount(2);
 	await expect(page.getByRole('list', { name: 'Media details' })).toContainText('4K');
 	await versions.getByRole('radio', { name: /1080p/ }).check();
-	await expect(page.getByRole('list', { name: 'Media details' })).toHaveText(/1080p\s*AC3 5\.1/);
+	await expect(page.getByRole('list', { name: 'Media details' })).toHaveText(/1080p\s*HEVC\s*AC3 5\.1/);
 	await expect(page.getByRole('link', { name: 'Play', exact: true })).toHaveAttribute(
 		'href',
 		'/watch/160?from=start&version=9001'

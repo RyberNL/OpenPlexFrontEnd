@@ -9,6 +9,7 @@ const EXPECTED_TABLES = [
 	'audit_log',
 	'auth_challenges',
 	'imdb_ratings',
+	'iptv_cache',
 	'iptv_imdb',
 	'iptv_progress',
 	'login_attempts',

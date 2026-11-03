@@ -83,7 +83,7 @@ Works on phones and desktops, installs as an app (PWA), and supports keyboard co
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/details.webp" alt="A movie's details page with poster, ratings, badges and cast" /><p align="center"><sub><b>Details</b>: versions, ratings, 4K / Dolby Vision / Atmos badges, cast</sub></p></td>
+<td width="50%"><img src="docs/screenshots/details.webp" alt="A movie's details page with poster, ratings, badges, release date, audio and subtitle languages" /><p align="center"><sub><b>Details</b>: ratings, 4K / Dolby Vision / Atmos badges, release date, audio and subtitle languages, cast</sub></p></td>
 <td width="50%"><img src="docs/screenshots/player.webp" alt="The player paused mid-scene with its controls" /><p align="center"><sub><b>Player</b>: quality, subtitles, chapters, previews and keyboard control</sub></p></td>
 </tr>
 <tr>
