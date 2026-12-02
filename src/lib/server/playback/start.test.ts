@@ -219,35 +219,35 @@ describe('audio track selection', () => {
 	});
 });
 
-describe('image subtitles', () => {
-	/** Movie 160 as a direct-playable MP4 whose selected subtitle is `subtitle`. */
-	async function withSubtitle(subtitle: Record<string, unknown>) {
-		const movie = JSON.parse(fs.readFileSync('test/fixtures/plex/movie-detail.json', 'utf8'))
-			.MediaContainer.Metadata[0];
-		const part = movie.Media[0].Part[0];
-		const media = {
-			...movie.Media[0],
-			container: 'mp4',
-			videoCodec: 'h264',
-			audioCodec: 'aac',
-			Part: [
-				{
-					...part,
-					container: 'mp4',
-					Stream: [
-						{ id: 1, streamType: 1, codec: 'h264' },
-						{ id: 2, streamType: 2, codec: 'aac', selected: true },
-						{ id: 4, streamType: 3, selected: true, ...subtitle }
-					]
-				}
-			]
-		};
-		await fetch(`${base}/__fake/patch-metadata`, {
-			method: 'POST',
-			body: JSON.stringify({ token: 'owner-token', key: '160', fields: { Media: [media] } })
-		});
-	}
+/** Movie 160 as a direct-playable MP4 whose selected subtitle is `subtitle`. */
+async function withSubtitle(subtitle: Record<string, unknown>) {
+	const movie = JSON.parse(fs.readFileSync('test/fixtures/plex/movie-detail.json', 'utf8'))
+		.MediaContainer.Metadata[0];
+	const part = movie.Media[0].Part[0];
+	const media = {
+		...movie.Media[0],
+		container: 'mp4',
+		videoCodec: 'h264',
+		audioCodec: 'aac',
+		Part: [
+			{
+				...part,
+				container: 'mp4',
+				Stream: [
+					{ id: 1, streamType: 1, codec: 'h264' },
+					{ id: 2, streamType: 2, codec: 'aac', selected: true },
+					{ id: 4, streamType: 3, selected: true, ...subtitle }
+				]
+			}
+		]
+	};
+	await fetch(`${base}/__fake/patch-metadata`, {
+		method: 'POST',
+		body: JSON.stringify({ token: 'owner-token', key: '160', fields: { Media: [media] } })
+	});
+}
 
+describe('image subtitles', () => {
 	it('hands a PGS sidecar file to the browser and keeps direct play', async () => {
 		await withSubtitle({ codec: 'pgs', key: '/library/streams/4' });
 		const info = await startPlayback(plex, user, 'app', request(), null);
@@ -275,4 +275,43 @@ describe('image subtitles', () => {
 			expect(getPlayback(info.playbackId, 'app')?.subtitleMode).toBe('burn');
 		}
 	);
+});
+
+describe('text subtitles', () => {
+	it('reads a sidecar text file during direct play, on the item timeline', async () => {
+		await withSubtitle({ codec: 'srt', key: '/library/streams/4' });
+		const info = await startPlayback(plex, user, 'app', request(), null);
+		expect(info).toMatchObject({
+			kind: 'file',
+			timestampBase: null,
+			subtitle: { streamId: 4, codec: 'srt', url: `/stream/${info.playbackId}/subtitles` }
+		});
+	});
+
+	it('streams an embedded text subtitle inside the HLS stream (segmented WebVTT)', async () => {
+		await withSubtitle({ codec: 'srt' });
+		const info = await startPlayback(plex, user, 'app', request(), null);
+		expect(info).toMatchObject({
+			kind: 'hls',
+			timestampBase: 10,
+			subtitle: { streamId: 4, codec: 'srt', url: null },
+			reason: 'Embedded subtitles are delivered by the server'
+		});
+		expect(decisionQuery().subtitles).toBe('segmented');
+		expect(getPlayback(info.playbackId, 'app')).toMatchObject({
+			subtitleMode: 'segmented',
+			subtitle: { streamId: 4, delivery: 'hls' }
+		});
+	});
+
+	it('keeps an embedded ASS subtitle a whole script, for libass', async () => {
+		await withSubtitle({ codec: 'ass' });
+		const info = await startPlayback(plex, user, 'app', request(), null);
+		expect(info.subtitle).toMatchObject({
+			codec: 'ass',
+			url: `/stream/${info.playbackId}/subtitles`
+		});
+		expect(decisionQuery().subtitles).toBe('auto');
+		expect(getPlayback(info.playbackId, 'app')?.subtitle?.delivery).toBe('stream');
+	});
 });

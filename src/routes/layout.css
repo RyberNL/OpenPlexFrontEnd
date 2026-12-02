@@ -136,6 +136,26 @@
 		border-color: var(--color-accent);
 		--tw-ring-color: var(--color-accent);
 	}
+	/* The search field (SearchBar and the search page): a pill with room for the icon. */
+	.search-field {
+		min-height: 48px;
+		width: 100%;
+		border-radius: 9999px;
+		border: 1px solid var(--color-border);
+		background: var(--color-surface);
+		color: var(--color-text);
+		padding: 0.625rem 1rem 0.625rem 2.75rem;
+		/* 16px or more: iOS Safari zooms into smaller fields on focus. */
+		font-size: 1rem;
+	}
+	.search-field::placeholder {
+		color: var(--color-muted);
+		opacity: 1;
+	}
+	.search-field:focus {
+		border-color: var(--color-accent);
+		--tw-ring-color: var(--color-accent);
+	}
 	.hint {
 		font-size: 0.8125rem;
 		color: var(--color-muted);

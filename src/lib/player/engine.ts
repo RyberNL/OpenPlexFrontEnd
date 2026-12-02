@@ -25,17 +25,33 @@ export function prefersNativeHls() {
 export async function attachStream(
 	video: HTMLVideoElement,
 	stream: StreamInfo,
-	onFatal: (message: string) => void
+	onFatal: (message: string) => void,
+	options: {
+		/**
+		 * hls.js found the stream's timestamps: `seconds` is the timestamp shown at stream time 0
+		 * (video.currentTime 0). Not called for files or native HLS, which don't expose it.
+		 */
+		onTimestampStart?: (seconds: number) => void;
+		/** How the stream is played: the file itself, hls.js (MSE) or the browser's own HLS. */
+		onEngine?: (engine: 'file' | 'hls.js' | 'native') => void;
+	} = {}
 ): Promise<() => void> {
 	const startSeconds = Math.max(0, (stream.startAt - stream.streamOffset) / 1000);
 
-	if (stream.kind === 'file') return attachNative(video, stream.src, startSeconds, onFatal);
+	if (stream.kind === 'file') {
+		options.onEngine?.('file');
+		return attachNative(video, stream.src, startSeconds, onFatal);
+	}
 
 	const native = video.canPlayType('application/vnd.apple.mpegurl') !== '';
-	if (native && prefersNativeHls()) return attachNative(video, stream.src, startSeconds, onFatal);
+	if (native && prefersNativeHls()) {
+		options.onEngine?.('native');
+		return attachNative(video, stream.src, startSeconds, onFatal);
+	}
 
 	const { default: HlsClass } = await import('hls.js');
 	if (HlsClass.isSupported()) {
+		options.onEngine?.('hls.js');
 		const hls: Hls = new HlsClass({
 			startPosition: startSeconds,
 			// Segments come from our relay with the session cookie.
@@ -47,7 +63,23 @@ export async function attachStream(
 			// instead of a frozen picture.
 			fragLoadPolicy: { default: LOAD_POLICY },
 			playlistLoadPolicy: { default: LOAD_POLICY },
-			manifestLoadPolicy: { default: LOAD_POLICY }
+			manifestLoadPolicy: { default: LOAD_POLICY },
+			// Closed captions in the video aren't offered as subtitles; skip their TextTracks.
+			enableCEA708Captions: false
+		});
+		// A subtitle rendition's cues are kept in a hidden TextTrack, timed by hls.js against the
+		// picture; the player draws them itself (SubtitleOverlay) with the chosen appearance.
+		hls.subtitleDisplay = false;
+		// The server only adds a subtitle rendition for the subtitle that is on: load it.
+		hls.on(HlsClass.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+			if (data.subtitleTracks.length && hls.subtitleTrack === -1) hls.subtitleTrack = 0;
+		});
+		let timestampsFound = false;
+		hls.on(HlsClass.Events.INIT_PTS_FOUND, (_event, data) => {
+			// The first fragment sets the timeline: currentTime = PTS - initPTS.
+			if (timestampsFound || data.id !== 'main') return;
+			timestampsFound = true;
+			options.onTimestampStart?.(data.initPTS / data.timescale);
 		});
 		hls.on(HlsClass.Events.ERROR, (_event, data) => {
 			if (data.fatal) {
@@ -69,7 +101,10 @@ export async function attachStream(
 		};
 	}
 
-	if (native) return attachNative(video, stream.src, startSeconds, onFatal);
+	if (native) {
+		options.onEngine?.('native');
+		return attachNative(video, stream.src, startSeconds, onFatal);
+	}
 
 	onFatal('This browser cannot play video streams.');
 	return () => {};

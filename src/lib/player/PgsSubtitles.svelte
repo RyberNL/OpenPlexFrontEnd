@@ -1,17 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { Timeline } from './subtitle-track';
 
 	let {
 		url,
 		video,
-		streamOffset,
+		timeline,
 		onfail
 	}: {
 		url: string;
 		/** The video element the subtitles are drawn over and timed by. */
 		video: HTMLVideoElement;
-		/** Item time (ms) at which the stream starts; PGS times are item times. */
-		streamOffset: number;
+		/** Where the stream lies in the item; PGS times are item times. */
+		timeline: Timeline;
 		/** libpgs could not show the file; the caller has the server burn it in instead. */
 		onfail: () => void;
 	} = $props();
@@ -32,7 +33,8 @@
 				video,
 				canvas,
 				workerUrl,
-				timeOffset: streamOffset / 1000,
+				// libpgs shows images at video.currentTime + timeOffset.
+				timeOffset: timeline.itemStart,
 				aspectRatio: 'contain'
 			});
 			await renderer.loadFromUrl(url);

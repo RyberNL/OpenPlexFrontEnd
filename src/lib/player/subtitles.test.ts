@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeCues, parseAss, parseSrtOrVtt, parseSubtitles, settledPart } from './subtitles';
+import { parseAss, parseSrtOrVtt, parseSubtitles, settledPart } from './subtitles';
 
 const SRT = `1
 00:00:35,118 --> 00:00:36,201
@@ -77,11 +77,5 @@ describe('subtitle parsing', () => {
 		]);
 		expect(settledPart('1\n00:00:35,118 --> 00:00:36,201\nKom')).toBe('');
 		expect(parseSubtitles(settledPart(SRT.replace(/\n/g, '\r\n') + '\r\n'))).toHaveLength(2);
-	});
-
-	it('finds the cues on screen at a time', () => {
-		const cues = parseSrtOrVtt(SRT);
-		expect(activeCues(cues, 35.5).map((c) => c.text)).toEqual(['Kom op.']);
-		expect(activeCues(cues, 36.5)).toEqual([]);
 	});
 });

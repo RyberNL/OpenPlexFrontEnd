@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Capabilities, PlaybackMethod, Quality } from '#lib/playback.js';
 import type { ClientIdentity } from '../plex/http';
+import type { SubtitleMode } from '../plex/decision';
 import type { CatchupJob } from '../catchup/download';
 import type { Bif } from './bif';
 
@@ -35,12 +36,13 @@ export type PlaybackSession = {
 	createdAt: number;
 	lastActiveAt: number;
 	/** How the selected subtitle reaches the browser (see StreamRequest.subtitleMode). */
-	subtitleMode: 'none' | 'auto' | 'burn';
+	subtitleMode: SubtitleMode;
 	/**
-	 * The browser-rendered subtitle: a sidecar file (direct play, and PGS files always) or PMS's
-	 * converted stream (HLS). `image` marks binary PGS data.
+	 * The browser-rendered subtitle: a sidecar file (direct play, and PGS files always), PMS's
+	 * growing ASS file (`stream`, styled subtitles over HLS) or a rendition inside the HLS stream
+	 * (`hls`, not fetched separately). `image` marks binary PGS data.
 	 */
-	subtitle: { streamId: number; delivery: 'file' | 'stream'; image?: boolean } | null;
+	subtitle: { streamId: number; delivery: 'file' | 'stream' | 'hls'; image?: boolean } | null;
 	/** Item time (ms) from which the item counts as watched; null for extras. */
 	watchedAt: number | null;
 	/**

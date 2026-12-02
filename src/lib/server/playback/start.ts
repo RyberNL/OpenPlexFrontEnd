@@ -3,7 +3,7 @@ import type { MediaItem } from '#lib/plex-types.js';
 import { isQuality, METHOD_LABELS, type Capabilities, type Quality } from '#lib/playback.js';
 import { describeUserAgent } from '#lib/user-agent.js';
 import type { User } from '../auth/session';
-import { decidePlayback, pmsDecision } from '../plex/decision';
+import { decidePlayback, PLEX_HLS_TIMESTAMP_BASE, pmsDecision } from '../plex/decision';
 import { PlexNotFoundError } from '../plex/errors';
 import { plexId, type ClientIdentity } from '../plex/http';
 import { presentItem } from '../plex/images';
@@ -70,6 +70,9 @@ export const TEXT_SUBTITLE_CODECS = new Set([
 	'text'
 ]);
 
+/** Styled subtitles: drawn with libass (JASSUB) from the whole script, so not segmented. */
+const STYLED_SUBTITLE_CODECS = new Set(['ass', 'ssa']);
+
 /** PGS as a sidecar file is drawn by the browser (libpgs); other image subtitles are burned in. */
 const PGS_CODECS = new Set(['pgs', 'hdmv_pgs_subtitle']);
 
@@ -86,8 +89,17 @@ export type PlaybackInfo = {
 	startAt: number;
 	quality: Quality;
 	versionId: number;
-	/** The selected browser-rendered subtitle and where the player fetches it; null when off. */
-	subtitle: { streamId: number; codec: string; url: string } | null;
+	/**
+	 * The selected browser-rendered subtitle and where the player fetches it (cues in item time);
+	 * `url` is null when it comes as a rendition inside the HLS stream. Null when off.
+	 */
+	subtitle: { streamId: number; codec: string; url: string | null } | null;
+	/**
+	 * Seconds the server adds to item times in the stream's timestamps (Plex HLS: 10), so the
+	 * player can tell the item time of the picture from the stream's first timestamp; null when
+	 * stream time 0 is item time `streamOffset` (files, IPTV).
+	 */
+	timestampBase: number | null;
 	/** Preview thumbnails for scrubbing (`?t=<ms>` gives the frame at that time); null if none. */
 	previews: string | null;
 	item: MediaItem;
@@ -129,7 +141,15 @@ export async function startPlayback(
 	const pgsFile = subtitle?.external && PGS_CODECS.has(subtitle.codec ?? '') ? subtitle : null;
 	// Any other image subtitle (embedded PGS, VobSub, DVB) can only be shown burned in.
 	const burn = request.burnSubtitles || (!!subtitle && !textSubtitle && !pgsFile);
-	const subtitleMode = burn ? 'burn' : textSubtitle ? 'auto' : 'none';
+	// Text subtitles come inside the HLS stream, where the player times them against the picture
+	// itself; styled ASS/SSA as the whole script, for libass.
+	const subtitleMode = burn
+		? 'burn'
+		: textSubtitle
+			? STYLED_SUBTITLE_CODECS.has(textSubtitle.codec ?? '')
+				? 'auto'
+				: 'segmented'
+			: 'none';
 	const shownSubtitle = burn ? null : (textSubtitle ?? pgsFile);
 
 	const plexSession = newPlexSessionId();
@@ -182,7 +202,12 @@ export async function startPlayback(
 		subtitle: shownSubtitle
 			? {
 					streamId: shownSubtitle.id,
-					delivery: pgsFile || decision.method === 'directplay' ? 'file' : 'stream',
+					delivery:
+						pgsFile || decision.method === 'directplay'
+							? 'file'
+							: subtitleMode === 'segmented'
+								? 'hls'
+								: 'stream',
 					image: !!pgsFile
 				}
 			: null,
@@ -202,8 +227,9 @@ export async function startPlayback(
 		subtitle: session.subtitle && {
 			streamId: session.subtitle.streamId,
 			codec: pgsFile ? 'pgs' : (shownSubtitle!.codec ?? ''),
-			url: `/stream/${session.id}/subtitles`
+			url: session.subtitle.delivery === 'hls' ? null : `/stream/${session.id}/subtitles`
 		},
+		timestampBase: direct ? null : PLEX_HLS_TIMESTAMP_BASE,
 		previews: part.previews ? `/stream/${session.id}/preview` : null,
 		item
 	};

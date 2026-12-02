@@ -104,8 +104,3 @@ export function settledPart(text: string) {
 	const blank = normalized.lastIndexOf('\n\n');
 	return blank < 0 ? '' : normalized.slice(0, blank + 2);
 }
-
-/** Cues showing at `time` (seconds). */
-export function activeCues(cues: Cue[], time: number) {
-	return cues.filter((c) => c.start <= time && time < c.end);
-}

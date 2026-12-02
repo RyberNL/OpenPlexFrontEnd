@@ -5,6 +5,16 @@
 	import { searchDraft } from '#lib/search-draft.svelte.js';
 	import Icon from './Icon.svelte';
 
+	let {
+		overlay = false
+	}: {
+		/**
+		 * Phones: float over the top of the hero below it (whose artwork starts at the top of the
+		 * page) instead of taking a strip of its own. Tablets and larger keep it in the flow.
+		 */
+		overlay?: boolean;
+	} = $props();
+
 	let query = $state('');
 	const id = $props.id();
 
@@ -32,25 +42,37 @@
 	role="search"
 	method="GET"
 	action={resolve('/(app)/search')}
-	class="relative px-4 pt-4 md:px-8 md:pt-6"
+	class={[
+		'px-4 pt-3 md:px-8 md:pt-6',
+		overlay && 'max-md:absolute max-md:inset-x-0 max-md:top-0 max-md:z-10'
+	]}
 	onsubmit={(event) => (event.preventDefault(), open())}
 	data-testid="search-bar"
 >
 	<label for="{id}-q" class="sr-only">Search movies, shows, people and Live TV</label>
-	<span
-		class="pointer-events-none absolute top-1/2 left-7 mt-2 -translate-y-1/2 text-muted md:left-11 md:mt-3"
-	>
-		<Icon name="search" size={18} />
-	</span>
-	<input
-		id="{id}-q"
-		name="q"
-		type="search"
-		enterkeyhint="search"
-		class="input pl-10"
-		placeholder="Search movies, shows, people, TV…"
-		autocomplete="off"
-		bind:value={query}
-		oninput={open}
-	/>
+	<div class="relative">
+		<span
+			class={[
+				'pointer-events-none absolute inset-y-0 left-4 z-10 flex items-center text-muted',
+				overlay && 'max-md:text-white/80'
+			]}
+		>
+			<Icon name="search" size={18} />
+		</span>
+		<input
+			id="{id}-q"
+			name="q"
+			type="search"
+			enterkeyhint="search"
+			class={[
+				'search-field',
+				overlay &&
+					'max-md:border-white/15 max-md:bg-black/45 max-md:backdrop-blur-md max-md:placeholder:text-white/75'
+			]}
+			placeholder="Search titles, people, TV"
+			autocomplete="off"
+			bind:value={query}
+			oninput={open}
+		/>
+	</div>
 </form>

@@ -896,12 +896,59 @@ export function createFakePms({ fixturesDir = FIXTURES }: FakePmsOptions = {}) {
 		}
 		if (pathname === `${base}/start.m3u8`) {
 			state.transcodes.set(query.session, { query, stopped: false, startedAt: Date.now() });
+			// Like PMS 1.43 with subtitles=segmented: the text subtitle as a WebVTT rendition.
+			const segmented = query.subtitles === 'segmented';
 			res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
 			res.end(
 				[
 					'#EXTM3U',
-					'#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=300000,RESOLUTION=320x180',
-					`session/${query.session}/base/index.m3u8`
+					`#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=300000,RESOLUTION=320x180${segmented ? ',SUBTITLES="vtt-base"' : ''}`,
+					`session/${query.session}/base/index.m3u8`,
+					...(segmented
+						? [
+								`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="vtt-base",LANGUAGE="eng",NAME="English",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="session/${query.session}/vtt-base/index.m3u8?X-Plex-Token=owner-token"`
+							]
+						: [])
+				].join('\n') + '\n'
+			);
+			return;
+		}
+		const vtt = new RegExp(
+			`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/session/([^/]+)/vtt-base/(index\\.m3u8|\\d{5}\\.vtt)$`
+		).exec(pathname);
+		if (vtt) {
+			const transcode = state.transcodes.get(vtt[1]);
+			if (!transcode || transcode.stopped) return send(res, 404, { error: 'No such session' });
+			if (vtt[2] === 'index.m3u8') {
+				const count = HLS_SEGMENTS + Math.ceil(Number(transcode.query.offset ?? 0) / 6);
+				const lines = [
+					'#EXTM3U',
+					'#EXT-X-VERSION:3',
+					'#EXT-X-TARGETDURATION:6',
+					'#EXT-X-MEDIA-SEQUENCE:0'
+				];
+				for (let i = 0; i < count; i++) {
+					if (i > 0 && i % 5 === 0) lines.push('#EXT-X-DISCONTINUITY');
+					lines.push('#EXTINF:6.000000,', `${String(i).padStart(5, '0')}.vtt`);
+				}
+				lines.push('#EXT-X-ENDLIST');
+				res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+				res.end(lines.join('\n') + '\n');
+				return;
+			}
+			// Segment i shows the clip's seconds 6·(i mod 5) to +6, whose frames have PTS clip time
+			// + 1.4 s (ffmpeg's default); the cues say so, like PMS's (its base is 10 s).
+			const from = (Number(vtt[2].slice(0, 5)) % 5) * 6;
+			const time = (t: number) =>
+				`${String(Math.floor(t / 60)).padStart(2, '0')}:${(t % 60).toFixed(3).padStart(6, '0')}`;
+			const cues = srtCues().filter((c) => c.start < from + 6 && c.end > from);
+			res.writeHead(200, { 'content-type': 'text/vtt' });
+			res.end(
+				[
+					'WEBVTT',
+					'X-TIMESTAMP-MAP=LOCAL:00:00.000,MPEGTS:126000',
+					'',
+					...cues.flatMap((c) => ['', `${time(c.start)} --> ${time(c.end)}`, c.text])
 				].join('\n') + '\n'
 			);
 			return;

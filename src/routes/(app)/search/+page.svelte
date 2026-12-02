@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import Icon from '#lib/components/Icon.svelte';
 	import PosterCard from '#lib/components/PosterCard.svelte';
 	import RecordingRow from '#lib/components/RecordingRow.svelte';
 	import { searchDraft } from '#lib/search-draft.svelte.js';
@@ -94,21 +95,27 @@
 	<title>Search · OpenPlexFrontEnd</title>
 </svelte:head>
 
-<div class="px-4 py-6 md:px-8">
+<div class="px-4 pt-3 pb-6 md:px-8 md:pt-6">
 	<h1 class="sr-only">Search</h1>
 	<form role="search" method="GET" onsubmit={(e) => (e.preventDefault(), run())}>
 		<label for="q" class="sr-only">Search movies, shows, people and Live TV</label>
-		<input
-			id="q"
-			name="q"
-			type="search"
-			class="input text-lg"
-			placeholder="Search movies, shows, people, TV…"
-			autocomplete="off"
-			bind:value={query}
-			bind:this={input}
-			oninput={onInput}
-		/>
+		<div class="relative">
+			<span class="pointer-events-none absolute inset-y-0 left-4 z-10 flex items-center text-muted">
+				<Icon name="search" size={18} />
+			</span>
+			<input
+				id="q"
+				name="q"
+				type="search"
+				enterkeyhint="search"
+				class="search-field"
+				placeholder="Search titles, people, TV"
+				autocomplete="off"
+				bind:value={query}
+				bind:this={input}
+				oninput={onInput}
+			/>
+		</div>
 	</form>
 
 	<div class="mt-6 flex flex-col gap-8" aria-live="polite" aria-busy={loading}>

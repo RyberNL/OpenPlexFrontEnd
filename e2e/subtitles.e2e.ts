@@ -139,6 +139,32 @@ test('an embedded PGS subtitle is burned in by the server', async ({ page }) => 
 	await expect(cue(page)).toHaveCount(0);
 });
 
+test('an embedded text subtitle comes inside the stream, timed against the picture', async ({
+	page
+}) => {
+	await withSubtitle('srt', true);
+	await page.goto('/watch/157?from=start&debug=subs');
+	await waitUntilPlaying(page);
+	const decision = (await fakePmsRequests())
+		.filter((r) => r.path === '/video/:/transcode/universal/decision')
+		.at(-1);
+	expect(decision?.query).toMatchObject({ subtitles: 'segmented' });
+	await page.getByRole('button', { name: 'Pause' }).click();
+	await seekVideo(page, 11);
+	await expect(cue(page)).toHaveText('Third line');
+	await seekVideo(page, 5.5);
+	await expect(cue(page)).toHaveText('Second line');
+	await seekVideo(page, 15);
+	await expect(cue(page)).toHaveCount(0);
+	// Not fetched separately: the rendition's segments come through the HLS relay.
+	const subtitleRequests = (await fakePmsRequests()).filter((r) =>
+		r.path.endsWith('/transcode/universal/subtitles')
+	);
+	expect(subtitleRequests).toEqual([]);
+	await page.keyboard.press('i');
+	await expect(page.getByTestId('file-info-subtitle-timing')).toContainText('HLS rendition');
+});
+
 test('an embedded subtitle can be turned on from the menu and off again', async ({ page }) => {
 	await page.goto('/watch/160?from=start');
 	await waitUntilPlaying(page);

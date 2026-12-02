@@ -326,6 +326,7 @@ export async function startIptvPlayback(
 					url: `/stream/${session.id}/subtitles`
 				}
 			: null,
+		timestampBase: null,
 		previews: null,
 		item
 	};

@@ -17,10 +17,12 @@
 </svelte:head>
 
 <h1 class="sr-only">Home</h1>
-<SearchBar />
-{#if d.featured}
-	<FeaturedHero item={d.featured} />
-{/if}
+<div class="relative">
+	<SearchBar overlay={!!d.featured} />
+	{#if d.featured}
+		<FeaturedHero item={d.featured} />
+	{/if}
+</div>
 <div class="flex flex-col gap-8 py-6">
 	{#if d.continueWatching}
 		<HubRow

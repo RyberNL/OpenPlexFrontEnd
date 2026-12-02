@@ -7,12 +7,15 @@
 		part,
 		methodLabel,
 		reason,
+		subtitleTiming,
 		onclose
 	}: {
 		version: MediaVersion;
 		part: Part;
 		methodLabel: string;
 		reason?: string;
+		/** Subtitle timing diagnostics (label, value), shown with ?debug=subs. */
+		subtitleTiming?: [string, string][];
 		onclose: () => void;
 	} = $props();
 
@@ -104,4 +107,19 @@
 			</section>
 		{/if}
 	{/each}
+
+	{#if subtitleTiming}
+		<section class="flex flex-col gap-1">
+			<h3 class="text-xs font-semibold tracking-wide text-white/60 uppercase">Subtitle timing</h3>
+			<dl
+				class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm"
+				data-testid="file-info-subtitle-timing"
+			>
+				{#each subtitleTiming as [label, value] (label)}
+					<dt class="text-white/60">{label}</dt>
+					<dd class="font-mono">{value}</dd>
+				{/each}
+			</dl>
+		</section>
+	{/if}
 </div>

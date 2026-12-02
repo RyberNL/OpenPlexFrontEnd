@@ -2,6 +2,16 @@
 
 What changed in each version of OpenPlexFrontEnd. The running version is shown under **Settings → About** and at the bottom of the sidebar.
 
+## [0.8.1] - 2026-12-02
+
+### Changed
+
+- On phones, the search field on Home floats over the top of the featured picture instead of taking a strip of its own above it, and the search field looks the same on Home, the libraries and the search page.
+
+### Fixed
+
+- Subtitles of Plex movies and episodes could run seconds ahead of the speech, by a different amount each time you resumed, sought or switched tracks, and could appear only after a while. Embedded text subtitles now come inside the video stream, and the browser times them against the picture itself; styled (ASS/SSA) and PGS subtitles are lined up with where the picture really starts. Lines that the server is still converting arrive as they are ready instead of up to ten seconds later.
+
 ## [0.8.0] - 2026-11-03
 
 ### Added

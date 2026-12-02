@@ -1,18 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { followSubtitle } from './subtitle-feed';
+	import { followScript, type Timeline } from './subtitle-track';
 
 	let {
 		url,
 		video,
-		streamOffset,
+		timeline,
+		growing,
 		onfail
 	}: {
 		url: string;
 		/** The video element the subtitles are drawn over and timed by. */
 		video: HTMLVideoElement;
-		/** Item time (ms) at which the stream starts; cue times are item times. */
-		streamOffset: number;
+		/** Where the stream lies in the item; cue times are item times. */
+		timeline: Timeline;
+		/** The server is still converting the subtitle (it arrives as it grows). */
+		growing: boolean;
 		/** JASSUB could not run here; the caller falls back to simple subtitles. */
 		onfail: () => void;
 	} = $props();
@@ -48,7 +51,8 @@
 				video,
 				canvas,
 				subContent: '[Script Info]\nScriptType: v4.00+\n',
-				timeOffset: streamOffset / 1000,
+				// JASSUB shows events at video.currentTime + timeOffset.
+				timeOffset: timeline.itemStart,
 				// No local-font permission prompt; libass uses the fonts embedded in the script and
 				// JASSUB's bundled Liberation Sans for the rest. That one is loaded up front: fetched on
 				// demand, it would arrive after the first frame and a paused video would stay blank.
@@ -56,8 +60,8 @@
 				fonts: [fallbackFont]
 			});
 			await instance.ready;
-			followSubtitle(url, controller.signal, (text) => {
-				pending = text;
+			followScript(url, { growing, signal: controller.signal }, (script) => {
+				pending = script;
 				timer ??= setTimeout(() => void flush().catch(fail), 500);
 			});
 		})().catch(fail);

@@ -1,6 +1,12 @@
 <script lang="ts">
-	import { followSubtitle } from './subtitle-feed';
-	import { activeCues, parseSubtitles, settledPart, type Cue } from './subtitles';
+	import {
+		feedTrack,
+		ownTrack,
+		clearCues,
+		streamTrack,
+		type FeedState,
+		type Timeline
+	} from './subtitle-track';
 
 	export type SubtitleStyle = {
 		size: 'small' | 'medium' | 'large' | 'xlarge';
@@ -10,46 +16,75 @@
 	};
 
 	let {
-		url,
-		streamTime,
-		streamOffset,
+		video,
+		source,
 		style,
-		raised = false
+		raised = false,
+		onstate
 	}: {
-		url: string;
-		/** Seconds into the current stream (video.currentTime). */
-		streamTime: number;
-		/** Item time (ms) at which the stream starts. */
-		streamOffset: number;
+		/** The video element whose TextTrack timing decides which cues show. */
+		video: HTMLVideoElement;
+		/**
+		 * `stream`: the subtitle rendition inside the HLS stream. `url`: a subtitle file with cues
+		 * in item time, placed on the stream with `timeline`; `growing` while the server converts.
+		 */
+		source: { kind: 'stream' } | { kind: 'url'; url: string; timeline: Timeline; growing: boolean };
 		style: SubtitleStyle;
 		/** Lift above the player controls while they are visible. */
 		raised?: boolean;
+		/** Progress of a `url` source, for File info's subtitle diagnostics. */
+		onstate?: (state: FeedState) => void;
 	} = $props();
 
-	let cues = $state<Cue[]>([]);
+	let track = $state<TextTrack | null>(null);
+	let lines = $state<string[]>([]);
 
-	/** Keeps the cues up to date, merging in new ones as the subtitle grows. */
 	$effect(() => {
+		if (source.kind === 'stream') {
+			return streamTrack(video, (t) => (track = t));
+		}
+		const own = ownTrack(video);
 		const controller = new AbortController();
-		// Bookkeeping inside the effect only; deliberately not reactive.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const seen = new Set<string>();
-		cues = [];
-		followSubtitle(url, controller.signal, (text, complete) => {
-			const fresh = parseSubtitles(complete ? text : settledPart(text)).filter(
-				(c) => !seen.has(`${c.start}|${c.text}`)
-			);
-			if (!fresh.length) return;
-			fresh.forEach((c) => seen.add(`${c.start}|${c.text}`));
-			cues = [...cues, ...fresh].sort((a, b) => a.start - b.start);
+		feedTrack(source.url, own, source.timeline, {
+			growing: source.growing,
+			signal: controller.signal,
+			onState: onstate
 		});
-		return () => controller.abort();
+		track = own;
+		return () => {
+			controller.abort();
+			clearCues(own);
+			own.mode = 'disabled';
+		};
 	});
 
-	// Cue times are item times: sidecar files are, and PMS keeps original timestamps for streams
-	// started at an offset (copyts), e.g. a stream from 10:00 starts with cues at 0:10:03.
-	const now = $derived(streamOffset / 1000 + streamTime);
-	const visible = $derived(activeCues(cues, now));
+	const stripTags = (text: string) =>
+		text
+			.replace(/<[^>]+>/g, '')
+			.replace(/&amp;/g, '&')
+			.replace(/&lt;/g, '<')
+			.replace(/&gt;/g, '>')
+			.replace(/&nbsp;/g, ' ')
+			.trim();
+
+	/** The active cues, redrawn whenever the browser changes them (play, seek, new cues). */
+	$effect(() => {
+		const current = track;
+		if (!current) {
+			lines = [];
+			return;
+		}
+		const update = () => {
+			const active = [...(current.activeCues ?? [])] as VTTCue[];
+			lines = active
+				.sort((a, b) => a.startTime - b.startTime)
+				.map((c) => stripTags(c.text))
+				.filter(Boolean);
+		};
+		update();
+		current.addEventListener('cuechange', update);
+		return () => current.removeEventListener('cuechange', update);
+	});
 
 	const SIZES = {
 		small: 'clamp(14px,2.4vw,22px)',
@@ -66,7 +101,7 @@
 	aria-live="off"
 	data-testid="subtitles"
 >
-	{#each visible as cue (cue.start + cue.text)}
+	{#each lines as line, i (i + line)}
 		<p
 			class="max-w-[90%] rounded px-2 py-0.5 leading-snug whitespace-pre-line"
 			style:font-size={SIZES[style.size]}
@@ -75,7 +110,7 @@
 			style:text-shadow="0 1px 3px rgb(0 0 0 / 0.9)"
 			data-testid="subtitle-cue"
 		>
-			{cue.text}
+			{line}
 		</p>
 	{/each}
 </div>

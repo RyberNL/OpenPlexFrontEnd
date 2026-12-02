@@ -25,6 +25,7 @@
 	import FileInfo from './FileInfo.svelte';
 	import PgsSubtitles from './PgsSubtitles.svelte';
 	import SubtitleOverlay from './SubtitleOverlay.svelte';
+	import type { FeedState, Timeline } from './subtitle-track';
 
 	type StartResponse = StreamInfo & {
 		method: string;
@@ -32,7 +33,10 @@
 		reason?: string;
 		quality: Quality;
 		versionId: number;
-		subtitle: { streamId: number; codec: string; url: string } | null;
+		/** `url` null: the subtitle is a rendition inside the HLS stream. */
+		subtitle: { streamId: number; codec: string; url: string | null } | null;
+		/** Seconds the server adds to item times in the stream's timestamps (Plex HLS). */
+		timestampBase: number | null;
 		previews: string | null;
 		item: MediaItem;
 	};
@@ -104,6 +108,19 @@
 	let countdown = $state<number | null>(null);
 	let countdownTimer: ReturnType<typeof setInterval> | undefined;
 
+	/**
+	 * Where the current stream lies in the item, for subtitles fetched separately (item times):
+	 * the item time at video.currentTime 0. Null until known: for Plex HLS played by hls.js, it
+	 * follows from the stream's first timestamp, as the picture starts at a keyframe, often
+	 * seconds before the point asked for.
+	 */
+	let timeline = $state<Timeline | null>(null);
+	let playEngine = $state<'file' | 'hls.js' | 'native' | null>(null);
+	let subtitleFeed = $state<FeedState | null>(null);
+	/** File info shows subtitle timing details with ?debug=subs. */
+	const debugSubtitles =
+		typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === 'subs';
+
 	let detach: (() => void) | undefined;
 	let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -120,6 +137,23 @@
 				)
 			: 0
 	);
+	/** Subtitle timing details for File info (?debug=subs). */
+	const subtitleTiming = $derived.by((): [string, string][] => {
+		const fmt = (seconds: number | null | undefined) =>
+			seconds === null || seconds === undefined ? '–' : seconds.toFixed(3);
+		const sub = info?.subtitle;
+		return [
+			['Engine', playEngine ?? '–'],
+			['Source', !sub ? 'off' : sub.url ? `${sub.codec} file (item times)` : 'HLS rendition'],
+			['Stream time', fmt(streamTime)],
+			['Item start', fmt(timeline?.itemStart)],
+			['Item time', timeline ? fmt(streamTime + timeline.itemStart) : '–'],
+			['Timestamp base', fmt(info?.timestampBase)],
+			['Feed', subtitleFeed ? `${subtitleFeed.status}, ${subtitleFeed.cues} cues` : '–'],
+			['Last cue ends', fmt(subtitleFeed?.lastEnd)]
+		];
+	});
+
 	/** The intro or credits marker playback is in (until a second before its end). */
 	const activeMarker = $derived(
 		scrubbing === null
@@ -307,7 +341,23 @@
 		// A fresh <video> per stream: WebKit can get stuck re-attaching MSE to a used element.
 		streamKey++;
 		await tick();
-		detach = await attachStream(video!, info!, (message) => (error = message));
+		const started = info!;
+		timeline = null;
+		subtitleFeed = null;
+		detach = await attachStream(video!, started, (message) => (error = message), {
+			onEngine: (engine) => {
+				playEngine = engine;
+				// Stream time 0 is item time streamOffset, unless the stream's timestamps tell
+				// otherwise (hls.js only; the browser's own HLS doesn't expose them).
+				if (started.timestampBase === null || engine !== 'hls.js') {
+					timeline = { itemStart: started.streamOffset / 1000 };
+				}
+			},
+			onTimestampStart: (seconds) => {
+				if (info !== started || started.timestampBase === null) return;
+				timeline = { itemStart: seconds - started.timestampBase };
+			}
+		});
 		video!.playbackRate = speed;
 		await video!.play().catch(() => {
 			// Autoplay may be blocked; the play button remains available.
@@ -745,34 +795,42 @@
 		</div>
 	{/if}
 
-	{#if info?.subtitle && !castingHere}
-		{#if info.subtitle.codec === 'pgs' && video}
-			{#key video}
-				<PgsSubtitles
-					url={info.subtitle.url}
-					{video}
-					streamOffset={info.streamOffset}
-					onfail={() => {
-						burnSubtitles = true;
-						void start({ offset: Math.round(position) });
-					}}
-				/>
-			{/key}
-		{:else if styledSubtitle && !simpleSubtitles && assFailedFor !== info.subtitle.url && video}
-			{#key video}
-				<AssSubtitles
-					url={info.subtitle.url}
-					{video}
-					streamOffset={info.streamOffset}
-					onfail={() => (assFailedFor = info?.subtitle?.url ?? null)}
-				/>
-			{/key}
-		{:else}
-			{#key info.subtitle.url}
+	{#if info?.subtitle && !castingHere && video}
+		{@const subtitle = info.subtitle}
+		{@const growing = info.kind === 'hls'}
+		{#if subtitle.codec === 'pgs'}
+			{#if subtitle.url && timeline}
+				{#key `${streamKey}|${timeline.itemStart}`}
+					<PgsSubtitles
+						url={subtitle.url}
+						{video}
+						{timeline}
+						onfail={() => {
+							burnSubtitles = true;
+							void start({ offset: Math.round(position) });
+						}}
+					/>
+				{/key}
+			{/if}
+		{:else if styledSubtitle && !simpleSubtitles && assFailedFor !== subtitle.url && subtitle.url}
+			{#if timeline}
+				{#key `${streamKey}|${timeline.itemStart}`}
+					<AssSubtitles
+						url={subtitle.url}
+						{video}
+						{timeline}
+						{growing}
+						onfail={() => (assFailedFor = info?.subtitle?.url ?? null)}
+					/>
+				{/key}
+			{/if}
+		{:else if !subtitle.url || timeline}
+			{#key `${streamKey}|${subtitle.url}|${timeline?.itemStart}`}
 				<SubtitleOverlay
-					url={info.subtitle.url}
-					{streamTime}
-					streamOffset={info.streamOffset}
+					{video}
+					source={subtitle.url && timeline
+						? { kind: 'url', url: subtitle.url, timeline, growing }
+						: { kind: 'stream' }}
 					raised={controlsVisible}
 					style={{
 						size: prefs.subtitleSize,
@@ -780,6 +838,7 @@
 						background: prefs.subtitleBackground,
 						position: prefs.subtitlePosition
 					}}
+					onstate={(state) => (subtitleFeed = state)}
 				/>
 			{/key}
 		{/if}
@@ -1234,6 +1293,7 @@
 			part={currentPart}
 			methodLabel={info.methodLabel}
 			reason={info.reason}
+			subtitleTiming={debugSubtitles ? subtitleTiming : undefined}
 			onclose={() => (fileInfo = false)}
 		/>
 	{/if}

@@ -60,7 +60,9 @@ Notes:
 
 - **Simple subtitles** (in the CC menu and in Settings → Playback) shows ASS/SSA as plain text with your appearance settings. The player also falls back to this when the browser can't run JASSUB.
 - ASS fonts come from the subtitle file itself. Anything else uses the bundled Liberation Sans. Fonts that exist only as MKV attachments aren't available, because Plex doesn't offer them to clients.
-- Embedded text subtitles are delivered by the Plex server, so playing them uses a stream from the server instead of direct play.
+- Embedded text subtitles are delivered by the Plex server, so playing them uses a stream from the server instead of direct play. They come inside that stream, so the browser times each line against the picture itself, also after resuming or seeking (the picture of a copied stream starts at a keyframe, often seconds before the point asked for).
+- ASS/SSA and PGS that are fetched separately are lined up with the picture by the player. Only Safari, which plays the server's stream itself, doesn't tell where the picture starts; there they can be up to a few seconds off after resuming or seeking.
+- To check subtitle timing on a file, open the player with `?debug=subs` added to its address and press `i`: File info then shows a **Subtitle timing** section.
 - If the browser can't draw a PGS file, playback restarts at the same position with the subtitles burned in.
 
 ## How a file is played

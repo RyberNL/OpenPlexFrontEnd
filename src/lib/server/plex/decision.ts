@@ -125,6 +125,15 @@ export class PlaybackError extends Error {
 	}
 }
 
+export type SubtitleMode = 'none' | 'segmented' | 'auto' | 'burn';
+
+/**
+ * Seconds PMS adds to item times in the HLS timestamps it writes (copyts=1): a frame at item time
+ * t has PTS t + 10. Measured on PMS 1.43 (scripts/probe-plex-subtitles.mjs); its segmented WebVTT
+ * says the same (X-TIMESTAMP-MAP=LOCAL:00:00.000,MPEGTS:900000).
+ */
+export const PLEX_HLS_TIMESTAMP_BASE = 10;
+
 export type StreamRequest = {
 	ratingKey: string;
 	mediaIndex: number;
@@ -137,10 +146,12 @@ export type StreamRequest = {
 	/** Seconds into the item to start the stream. */
 	offset?: number;
 	/**
-	 * none: no subtitles; auto: PMS delivers the selected text subtitle separately
-	 * (/video/:/transcode/universal/subtitles); burn: burned into the video (image subtitles).
+	 * none: no subtitles; segmented: the selected text subtitle as a WebVTT rendition inside the
+	 * HLS stream (players time it against the picture themselves); auto: PMS delivers it as one
+	 * growing ASS file (/video/:/transcode/universal/subtitles), for styled ASS/SSA; burn: burned
+	 * into the video (image subtitles).
 	 */
-	subtitleMode?: 'none' | 'auto' | 'burn';
+	subtitleMode?: SubtitleMode;
 };
 
 /** Query parameters shared by the decision and the HLS start request. */

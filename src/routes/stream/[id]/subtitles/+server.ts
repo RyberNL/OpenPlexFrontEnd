@@ -25,7 +25,8 @@ export const GET: RequestHandler = async (event) => {
 		});
 	}
 	const subtitle = playback.subtitle;
-	if (!subtitle) error(404, 'No subtitle selected');
+	// A rendition inside the HLS stream is fetched through the HLS relay, as part of the stream.
+	if (!subtitle || subtitle.delivery === 'hls') error(404, 'No subtitle selected');
 	const plex = plexOfPlayback(playback);
 
 	if (subtitle.delivery === 'file') {
